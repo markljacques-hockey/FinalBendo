@@ -265,6 +265,40 @@ st.markdown(
         background-color: #EFEFEF !important;
         color: #222222 !important;
     }
+
+    /* Long-press / tap-to-call directory list in Quick Text expander */
+    .call-dir-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 8px 0 12px 0;
+    }
+    .call-dir-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 12px;
+        border-radius: 8px;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        background-color: rgba(15, 23, 42, 0.25);
+        font-size: 0.95rem;
+    }
+    .call-dir-row.spare-item {
+        background-color: #EFEFEF;
+        color: #222222;
+    }
+    .call-dir-name {
+        font-weight: 700;
+    }
+    .call-dir-link {
+        font-weight: 800;
+        color: #38bdf8 !important;
+        text-decoration: underline !important;
+        -webkit-touch-callout: default !important;
+    }
+    .call-dir-row.spare-item .call-dir-link {
+        color: #0369a1 !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -690,6 +724,22 @@ def format_sms_link(phone_val, body_text=""):
         enc_body = urllib.parse.quote(body_text)
         return f"sms:{sms_num}?&body={enc_body}"
     return f"sms:{sms_num}"
+
+
+def format_tel_link(phone_val):
+    if pd.isna(phone_val):
+        return ""
+    raw = str(phone_val).strip()
+    if not raw or raw.lower() == "nan":
+        return ""
+    digits = re.sub(r"\D", "", raw)
+    if not digits:
+        return ""
+    if len(digits) == 10:
+        return f"tel:+1{digits}"
+    if len(digits) == 11 and digits.startswith("1"):
+        return f"tel:+{digits}"
+    return f"tel:+{digits}"
 
 
 def format_phone_display(phone_val):
@@ -1467,7 +1517,7 @@ if all_sheets is not None:
                     st.session_state["sms_target_day"] = day_opt
                     st.rerun()
 
-        with st.expander("📱 Quick Text / Edit Phone Numbers", expanded=False):
+        with st.expander("📱 Quick Text / Call / Edit Phone Numbers", expanded=False):
             phone_players = st.session_state.summary_df[
                 st.session_state.summary_df["SMS_Link"] != ""
             ].copy()
@@ -1479,7 +1529,7 @@ if all_sheets is not None:
                     p_options[lbl] = (pr["Full Name"], pr["Phone"])
 
                 sel_p_lbl = st.selectbox(
-                    "Select Player to Text:",
+                    "Select Player to Text or Call:",
                     list(p_options.keys()),
                     key="quick_sms_player",
                 )
@@ -1496,11 +1546,49 @@ if all_sheets is not None:
                 full_sms_url = format_sms_link(
                     target_phone, sms_txt.strip()
                 )
-                st.link_button(
-                    f"💬 Send Text Message to {target_nm}",
-                    full_sms_url,
-                    use_container_width=True,
+                full_tel_url = format_tel_link(target_phone)
+
+                act_c1, act_c2 = st.columns(2)
+                with act_c1:
+                    st.link_button(
+                        f"💬 Text {target_nm}",
+                        full_sms_url,
+                        use_container_width=True,
+                    )
+                with act_c2:
+                    if full_tel_url:
+                        st.link_button(
+                            f"📞 Call {target_nm}",
+                            full_tel_url,
+                            use_container_width=True,
+                        )
+
+                st.markdown(
+                    "**Tap or Long-Press Any Number to Call:**"
                 )
+                dir_html = '<div class="call-dir-list">'
+                for _, pr in phone_players.iterrows():
+                    tel_href = format_tel_link(pr["Phone"])
+                    disp_p = format_phone_display(pr["Phone"])
+                    if not tel_href:
+                        continue
+                    is_sp = (
+                        str(pr.get("Reg / Spare", "")).strip().upper()
+                        == "S"
+                    )
+                    row_cls = (
+                        "call-dir-row spare-item"
+                        if is_sp
+                        else "call-dir-row"
+                    )
+                    dir_html += (
+                        f'<div class="{row_cls}">'
+                        f'<span class="call-dir-name">{pr["Full Name"]} ({pr["Reg / Spare"]})</span>'
+                        f'<a class="call-dir-link" href="{tel_href}">{disp_p}</a>'
+                        f"</div>"
+                    )
+                dir_html += "</div>"
+                st.markdown(dir_html, unsafe_allow_html=True)
 
             st.caption("Edit raw phone numbers below if needed (click Save Changes above to sync):")
             phone_edit_df = st.data_editor(
