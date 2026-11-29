@@ -284,6 +284,69 @@ st.markdown(
     .st-key-attendance_editor [data-testid="stDataFrameResizable"] canvas {
         touch-action: pan-x pan-y;
     }
+
+    /* Direct Spares Quick Text / Call List (no dropdown) */
+    .spare-list-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 6px;
+    }
+    .spare-row-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 10px;
+        border-radius: 10px;
+        background-color: #EFEFEF;
+        color: #1f2937;
+        border: 1px solid rgba(148, 163, 184, 0.45);
+    }
+    .spare-row-info {
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+    .spare-row-name {
+        font-size: 0.94rem;
+        font-weight: 800;
+        line-height: 1.15;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .spare-row-phone {
+        font-size: 0.80rem;
+        font-weight: 600;
+        color: #4b5563;
+        line-height: 1.15;
+    }
+    .spare-row-actions {
+        display: flex;
+        flex-direction: row;
+        gap: 6px;
+        flex-shrink: 0;
+    }
+    .spare-action-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 7px 11px;
+        border-radius: 8px;
+        font-size: 0.86rem;
+        font-weight: 800;
+        text-decoration: none !important;
+        white-space: nowrap;
+        min-height: 36px;
+    }
+    .spare-btn-text {
+        background-color: #16a34a;
+        color: #ffffff !important;
+    }
+    .spare-btn-call {
+        background-color: #2563eb;
+        color: #ffffff !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -922,7 +985,7 @@ def render_day_selector_buttons(valid_sheets, state_key, key_prefix):
                 key=f"{key_prefix}_{idx}",
             ):
                 st.session_state[state_key] = day_opt
-                selected = day_opt
+                st.rerun()
     return selected
 
 
@@ -984,6 +1047,7 @@ with nav_c1:
         key="nav_btn_summary",
     ):
         st.session_state.active_view = "summary"
+        st.rerun()
 with nav_c2:
     if st.button(
         "🏒 Generate Day Lineups",
@@ -992,6 +1056,7 @@ with nav_c2:
         key="nav_btn_lineups",
     ):
         st.session_state.active_view = "lineups"
+        st.rerun()
 
 st.divider()
 
@@ -1079,29 +1144,34 @@ if st.session_state.active_view == "summary":
     st.markdown("**Game Day for SMS Text Invite:**")
     sms_day = render_day_selector_buttons(valid_sheets, "sms_target_day", "sms_day_btn")
 
-    with st.expander("📱 Quick Text / Call Spare", expanded=False):
+    with st.expander("📱 Quick Text / Call Spares", expanded=False):
         is_spare_mask = st.session_state.summary_df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper() == "S"
         has_phone_mask = st.session_state.summary_df["Phone"].apply(lambda p: normalize_e164_phone(p) != "")
-        spare_players = st.session_state.summary_df[is_spare_mask & has_phone_mask]
+        spare_players = st.session_state.summary_df[is_spare_mask & has_phone_mask].reset_index(drop=True)
 
         if not spare_players.empty:
-            p_options = {
-                f"{pr['Full Name']} — {format_phone_display(pr['Phone'])}": (pr["Full Name"], pr["Phone"])
-                for _, pr in spare_players.iterrows()
-            }
-            sel_p_lbl = st.selectbox("Select Spare to Text or Call:", list(p_options.keys()), key="quick_sms_player")
-            target_nm, target_phone = p_options[sel_p_lbl]
-            sms_txt = st.text_area(
-                "Message Preview (editable):",
-                value=build_invite_sms_text(get_first_name(target_nm), sms_day),
-                height=90,
-                key=f"quick_sms_body_{clean_name_key(target_nm)}_{sms_day}",
-            )
-            act_c1, act_c2 = st.columns(2)
-            with act_c1:
-                st.link_button(f"💬 Text {target_nm}", format_sms_link(target_phone, sms_txt.strip()), use_container_width=True)
-            with act_c2:
-                st.link_button(f"📞 Call {target_nm}", format_tel_link(target_phone), use_container_width=True)
+            st.caption(f"Tap 💬 Text (pre-fills {sms_day} invite) or 📞 Call for any Spare:")
+            rows_html = ['<div class="spare-list-wrap">']
+            for _, pr in spare_players.iterrows():
+                nm = str(pr["Full Name"]).strip()
+                disp_p = format_phone_display(pr["Phone"])
+                invite_msg = build_invite_sms_text(get_first_name(nm), sms_day)
+                sms_href = format_sms_link(pr["Phone"], invite_msg)
+                tel_href = format_tel_link(pr["Phone"])
+                rows_html.append(
+                    f'<div class="spare-row-card">'
+                    f'<div class="spare-row-info">'
+                    f'<div class="spare-row-name">{nm}</div>'
+                    f'<div class="spare-row-phone">{disp_p}</div>'
+                    f'</div>'
+                    f'<div class="spare-row-actions">'
+                    f'<a class="spare-action-btn spare-btn-text" href="{sms_href}">💬 Text</a>'
+                    f'<a class="spare-action-btn spare-btn-call" href="{tel_href}">📞 Call</a>'
+                    f'</div>'
+                    f'</div>'
+                )
+            rows_html.append("</div>")
+            st.markdown("".join(rows_html), unsafe_allow_html=True)
         else:
             st.info("No Spares with phone numbers found.")
 
