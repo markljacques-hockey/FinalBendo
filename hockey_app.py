@@ -266,39 +266,6 @@ st.markdown(
         color: #222222 !important;
     }
 
-    /* Long-press / tap-to-call directory list in Quick Text expander */
-    .call-dir-list {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        margin: 8px 0 12px 0;
-    }
-    .call-dir-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 8px 12px;
-        border-radius: 8px;
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        background-color: rgba(15, 23, 42, 0.25);
-        font-size: 0.95rem;
-    }
-    .call-dir-row.spare-item {
-        background-color: #EFEFEF;
-        color: #222222;
-    }
-    .call-dir-name {
-        font-weight: 700;
-    }
-    .call-dir-link {
-        font-weight: 800;
-        color: #38bdf8 !important;
-        text-decoration: underline !important;
-        -webkit-touch-callout: default !important;
-    }
-    .call-dir-row.spare-item .call-dir-link {
-        color: #0369a1 !important;
-    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -1518,18 +1485,27 @@ if all_sheets is not None:
                     st.rerun()
 
         with st.expander("📱 Quick Text / Call / Edit Phone Numbers", expanded=False):
-            phone_players = st.session_state.summary_df[
-                st.session_state.summary_df["SMS_Link"] != ""
+            is_spare_mask = (
+                st.session_state.summary_df["Reg / Spare"]
+                .fillna("")
+                .astype(str)
+                .str.strip()
+                .str.upper()
+                == "S"
+            )
+            spare_phone_players = st.session_state.summary_df[
+                is_spare_mask
+                & (st.session_state.summary_df["SMS_Link"] != "")
             ].copy()
-            if not phone_players.empty:
+            if not spare_phone_players.empty:
                 p_options = {}
-                for _, pr in phone_players.iterrows():
+                for _, pr in spare_phone_players.iterrows():
                     disp_p = format_phone_display(pr["Phone"])
-                    lbl = f"{pr['Full Name']} ({pr['Reg / Spare']}) — {disp_p}"
+                    lbl = f"{pr['Full Name']} — {disp_p}"
                     p_options[lbl] = (pr["Full Name"], pr["Phone"])
 
                 sel_p_lbl = st.selectbox(
-                    "Select Player to Text or Call:",
+                    "Select Spare to Text or Call:",
                     list(p_options.keys()),
                     key="quick_sms_player",
                 )
@@ -1562,33 +1538,8 @@ if all_sheets is not None:
                             full_tel_url,
                             use_container_width=True,
                         )
-
-                st.markdown(
-                    "**Tap or Long-Press Any Number to Call:**"
-                )
-                dir_html = '<div class="call-dir-list">'
-                for _, pr in phone_players.iterrows():
-                    tel_href = format_tel_link(pr["Phone"])
-                    disp_p = format_phone_display(pr["Phone"])
-                    if not tel_href:
-                        continue
-                    is_sp = (
-                        str(pr.get("Reg / Spare", "")).strip().upper()
-                        == "S"
-                    )
-                    row_cls = (
-                        "call-dir-row spare-item"
-                        if is_sp
-                        else "call-dir-row"
-                    )
-                    dir_html += (
-                        f'<div class="{row_cls}">'
-                        f'<span class="call-dir-name">{pr["Full Name"]} ({pr["Reg / Spare"]})</span>'
-                        f'<a class="call-dir-link" href="{tel_href}">{disp_p}</a>'
-                        f"</div>"
-                    )
-                dir_html += "</div>"
-                st.markdown(dir_html, unsafe_allow_html=True)
+            else:
+                st.info("No Spares with phone numbers found.")
 
             st.caption("Edit raw phone numbers below if needed (click Save Changes above to sync):")
             phone_edit_df = st.data_editor(
