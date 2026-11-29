@@ -1597,23 +1597,13 @@ if all_sheets is not None:
                 excess = len(pool_d) - TARGET_D
                 c_2nd = sort_2nd_choice_cands(
                     pool_d[pool_d["2nd Choice"] == "F"],
-                    protect_gary=is_wed,
+                    protect_gary=False,
                 )
                 if len(c_2nd) >= excess:
                     conv = c_2nd.head(excess)
                 else:
                     rem = excess - len(c_2nd)
                     oth = pool_d.drop(c_2nd.index).copy()
-                    if is_wed and not oth.empty:
-                        oth["Is_Gary"] = (
-                            oth["Full Name"].apply(clean_name_key)
-                            == clean_name_key("Gary Fera")
-                        )
-                        oth = oth.sort_values(
-                            by=["Is_Gary", "Status_Rank", "Score"],
-                            ascending=[True, True, False],
-                            kind="mergesort",
-                        ).drop(columns=["Is_Gary"])
                     conv = pd.concat([c_2nd, oth.tail(rem)])
                 pool_f = pd.concat([pool_f, conv])
                 pool_d = pool_d.drop(conv.index)
@@ -1626,22 +1616,12 @@ if all_sheets is not None:
             elif len(pool_d) % 2 == 1 and len(pool_d) > 4:
                 c_2nd = sort_2nd_choice_cands(
                     pool_d[pool_d["2nd Choice"] == "F"],
-                    protect_gary=is_wed,
+                    protect_gary=False,
                 )
                 if not c_2nd.empty:
                     conv = c_2nd.head(1)
                 else:
                     oth = pool_d.copy()
-                    if is_wed:
-                        oth["Is_Gary"] = (
-                            oth["Full Name"].apply(clean_name_key)
-                            == clean_name_key("Gary Fera")
-                        )
-                        oth = oth.sort_values(
-                            by=["Is_Gary", "Status_Rank", "Score"],
-                            ascending=[True, True, False],
-                            kind="mergesort",
-                        ).drop(columns=["Is_Gary"])
                     conv = oth.tail(1)
                 pool_f = pd.concat([pool_f, conv])
                 pool_d = pool_d.drop(conv.index)
@@ -1661,7 +1641,7 @@ if all_sheets is not None:
 
                 c_2nd_f = sort_2nd_choice_cands(
                     pool_d[pool_d["2nd Choice"] == "F"],
-                    protect_gary=is_wed,
+                    protect_gary=False,
                 )
                 if not c_2nd_f.empty and want_to_move > 0:
                     conv_f = c_2nd_f.head(want_to_move)
