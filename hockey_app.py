@@ -34,7 +34,19 @@ st.markdown(
         font-weight: 800 !important;
     }
 
-    /* Keep top nav buttons & game-day selector buttons side-by-side on iPhone */
+    /* Single-line app title sized to fit cleanly on iPhone without wrapping */
+    .app-main-title {
+        font-size: clamp(1.38rem, 6.2vw, 2.15rem);
+        font-weight: 800;
+        line-height: 1.15;
+        margin: 0 0 8px 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Keep top Sheet/Refresh bar, nav buttons & game-day selector buttons side-by-side with tight spacing */
+    div[data-testid="stHorizontalBlock"]:has(.st-key-refresh_sheet_btn),
     div[data-testid="stHorizontalBlock"]:has(.st-key-nav_btn_summary),
     div[data-testid="stHorizontalBlock"]:has(.st-key-sms_day_btn_0),
     div[data-testid="stHorizontalBlock"]:has(.st-key-gen_day_btn_0) {
@@ -42,13 +54,30 @@ st.markdown(
         flex-direction: row !important;
         flex-wrap: nowrap !important;
         gap: 8px !important;
+        margin-bottom: 4px !important;
     }
+    div[data-testid="stHorizontalBlock"]:has(.st-key-refresh_sheet_btn) > div[data-testid="stColumn"],
     div[data-testid="stHorizontalBlock"]:has(.st-key-nav_btn_summary) > div[data-testid="stColumn"],
     div[data-testid="stHorizontalBlock"]:has(.st-key-sms_day_btn_0) > div[data-testid="stColumn"],
     div[data-testid="stHorizontalBlock"]:has(.st-key-gen_day_btn_0) > div[data-testid="stColumn"] {
         flex: 1 1 0 !important;
         min-width: 0 !important;
         width: auto !important;
+    }
+
+    /* Compact Google Sheet link button & Refresh Sheet button */
+    div[data-testid="stLinkButton"] a,
+    .st-key-refresh_sheet_btn button {
+        border-radius: 10px !important;
+        min-height: 44px !important;
+        padding: 8px 10px !important;
+        font-size: 0.96rem !important;
+        font-weight: 700 !important;
+    }
+    .st-key-refresh_sheet_btn button p,
+    .st-key-refresh_sheet_btn button span {
+        font-size: 0.96rem !important;
+        font-weight: 700 !important;
     }
 
     /* Nav Button 1: Weekly Availability Summary = EMERALD GREEN */
@@ -898,28 +927,32 @@ def render_day_selector_buttons(valid_sheets, state_key, key_prefix):
 
 
 # --- MAIN APP ---
-st.title("🏒 Hockey Team Generator")
+st.markdown('<div class="app-main-title">🏒 Hockey Team Generator</div>', unsafe_allow_html=True)
 
-col_url, col_ref = st.columns([4, 1])
-with col_url:
-    sheet_url = st.text_input(
-        "Google Sheets Link:",
-        value=DEFAULT_GOOGLE_SHEET_URL,
-        placeholder="https://docs.google.com/spreadsheets/d/...",
-    )
-with col_ref:
-    st.write("")
-    st.write("")
-    if st.button("🔄 Refresh Sheet", type="secondary", use_container_width=True):
+sheet_url = st.session_state.get("custom_sheet_url", DEFAULT_GOOGLE_SHEET_URL).strip()
+has_valid_url = bool(sheet_url) and ("YOUR_SHEET_ID_HERE" not in sheet_url)
+
+top_c1, top_c2 = st.columns(2)
+with top_c1:
+    if has_valid_url:
+        st.link_button("📄 Open Google Sheet", sheet_url, use_container_width=True)
+    else:
+        st.button("📄 Open Google Sheet", disabled=True, use_container_width=True, key="disabled_sheet_btn")
+with top_c2:
+    if st.button("🔄 Refresh Sheet", type="secondary", use_container_width=True, key="refresh_sheet_btn"):
         load_google_sheet_data.clear()
         st.session_state.pop("summary_df", None)
         st.rerun()
 
-if "YOUR_SHEET_ID_HERE" in sheet_url or not sheet_url.strip():
-    st.info(
-        "Paste your Google Sheets URL above (or save it permanently "
-        "in `DEFAULT_GOOGLE_SHEET_URL` inside `hockey_app.py`)."
+if not has_valid_url:
+    entered_url = st.text_input(
+        "Paste Google Sheets URL (or save in DEFAULT_GOOGLE_SHEET_URL):",
+        value="",
+        placeholder="https://docs.google.com/spreadsheets/d/...",
     )
+    if entered_url.strip():
+        st.session_state["custom_sheet_url"] = entered_url.strip()
+        st.rerun()
     st.stop()
 
 all_sheets, error_msg = load_google_sheet_data(sheet_url.strip())
