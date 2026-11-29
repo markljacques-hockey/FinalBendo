@@ -17,48 +17,47 @@ except ImportError:
 
 st.set_page_config(page_title="Hockey Team Balancer", layout="wide")
 
-# Mobile-first CSS for green tab buttons (with transparency toggle) & side-by-side player counts
+# Mobile-first CSS for green navigation buttons (with transparency toggle) & side-by-side player counts
 st.markdown(
     """
     <style>
-    /* Style tab bar into clear, larger green buttons */
-    div[data-baseweb="tab-list"] {
-        gap: 10px;
-        flex-wrap: wrap;
-        border-bottom: none !important;
-        padding-bottom: 6px;
+    /* Primary button = Selected Green Nav Button (solid, high-contrast green) */
+    div[data-testid="stButton"] button[kind="primary"] {
+        background-color: rgba(22, 163, 74, 0.95) !important;
+        color: #ffffff !important;
+        border: 2px solid #15803d !important;
+        border-radius: 12px !important;
+        padding: 14px 16px !important;
+        min-height: 54px !important;
+        box-shadow: 0 3px 8px rgba(22, 163, 74, 0.28) !important;
     }
-    div[data-baseweb="tab-highlight"],
-    div[data-baseweb="tab-border"] {
-        display: none !important;
+    div[data-testid="stButton"] button[kind="primary"] p,
+    div[data-testid="stButton"] button[kind="primary"] span {
+        font-size: 1.12rem !important;
+        font-weight: 800 !important;
+        color: #ffffff !important;
     }
-    button[data-baseweb="tab"] {
+    div[data-testid="stButton"] button[kind="primary"]:hover {
+        background-color: rgba(21, 128, 61, 1.0) !important;
+    }
+
+    /* Secondary button = Unselected Green Nav Button (light translucent green) */
+    div[data-testid="stButton"] button[kind="secondary"] {
         background-color: rgba(22, 163, 74, 0.16) !important;
         color: #14532d !important;
-        border: 2px solid rgba(22, 163, 74, 0.55) !important;
-        border-radius: 10px !important;
-        padding: 12px 18px !important;
-        min-height: 50px !important;
-        transition: all 0.18s ease-in-out;
+        border: 2px solid rgba(22, 163, 74, 0.50) !important;
+        border-radius: 12px !important;
+        padding: 14px 16px !important;
+        min-height: 54px !important;
     }
-    button[data-baseweb="tab"] p,
-    button[data-baseweb="tab"] span,
-    button[data-baseweb="tab"] div {
-        font-size: 1.08rem !important;
+    div[data-testid="stButton"] button[kind="secondary"] p,
+    div[data-testid="stButton"] button[kind="secondary"] span {
+        font-size: 1.12rem !important;
         font-weight: 700 !important;
-        color: inherit !important;
+        color: #14532d !important;
     }
-    button[data-baseweb="tab"][aria-selected="true"] {
-        background-color: rgba(22, 163, 74, 0.92) !important;
-        color: #ffffff !important;
-        border-color: #15803d !important;
-        box-shadow: 0 3px 8px rgba(22, 163, 74, 0.28);
-    }
-    button[data-baseweb="tab"]:hover {
-        background-color: rgba(22, 163, 74, 0.30) !important;
-    }
-    button[data-baseweb="tab"][aria-selected="true"]:hover {
-        background-color: rgba(22, 163, 74, 0.96) !important;
+    div[data-testid="stButton"] button[kind="secondary"]:hover {
+        background-color: rgba(22, 163, 74, 0.28) !important;
     }
 
     /* Side-by-side game-day player counters on iPhone & desktop */
@@ -105,6 +104,8 @@ DEFAULT_GOOGLE_SHEET_URL = (
 
 if "shuffle_seed" not in st.session_state:
     st.session_state.shuffle_seed = 0
+if "active_view" not in st.session_state:
+    st.session_state.active_view = "summary"
 
 
 def get_gspread_client():
@@ -872,7 +873,6 @@ def build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=0):
                 srt = sorted(
                     [o1, o2], key=lambda x: x["Score"], reverse=True
                 )
-                # Randomize which team gets the higher-rated rival when shuffling
                 flip_team = rng.choice([True, False]) if seed > 0 else (pidx % 2 == 1)
                 if not flip_team:
                     pre_a.append(srt[0])
@@ -1037,7 +1037,7 @@ with col_url:
 with col_ref:
     st.write("")
     st.write("")
-    if st.button("🔄 Refresh Sheet"):
+    if st.button("🔄 Refresh Sheet", type="secondary", use_container_width=True):
         load_google_sheet_data.clear()
         if "summary_df" in st.session_state:
             del st.session_state["summary_df"]
@@ -1084,11 +1084,32 @@ if all_sheets is not None:
         )
         st.session_state.sig = sig
 
-    tab_sum, tab_gen = st.tabs(
-        ["📋 Weekly Availability Summary", "🏒 Generate Day Lineups"]
-    )
+    # True Green Navigation Buttons (solid green when selected, translucent green when inactive)
+    nav_c1, nav_c2 = st.columns(2)
+    with nav_c1:
+        is_sum = st.session_state.active_view == "summary"
+        if st.button(
+            "📋 Weekly Availability Summary",
+            type="primary" if is_sum else "secondary",
+            use_container_width=True,
+            key="nav_btn_summary",
+        ):
+            st.session_state.active_view = "summary"
+            st.rerun()
+    with nav_c2:
+        is_gen = st.session_state.active_view == "lineups"
+        if st.button(
+            "🏒 Generate Day Lineups",
+            type="primary" if is_gen else "secondary",
+            use_container_width=True,
+            key="nav_btn_lineups",
+        ):
+            st.session_state.active_view = "lineups"
+            st.rerun()
 
-    with tab_sum:
+    st.divider()
+
+    if st.session_state.active_view == "summary":
         st.subheader("Master Roster & Game-Day Availability")
         st.write(
             "Check or uncheck who is playing on each day below. "
@@ -1209,6 +1230,7 @@ if all_sheets is not None:
         with btn_c2:
             if st.button(
                 "↩️ Reset Checkboxes to Sheet Defaults",
+                type="secondary",
                 use_container_width=True,
             ):
                 st.session_state.summary_df = build_summary_table(
@@ -1270,7 +1292,7 @@ if all_sheets is not None:
             )
             st.session_state.summary_df["Phone"] = phone_edit_df["Phone"]
 
-    with tab_gen:
+    else:
         sel_day = st.selectbox(
             "Select Game Day to Generate Lineups:", valid_sheets
         )
@@ -1317,7 +1339,7 @@ if all_sheets is not None:
         if avail.empty:
             st.warning(
                 f"No players checked in for **{sel_day}**. "
-                "Use the **Weekly Availability Summary** tab first."
+                "Use **Weekly Availability Summary** first."
             )
             st.stop()
 
@@ -1329,7 +1351,7 @@ if all_sheets is not None:
             m_names = ", ".join(miss["Full Name"])
             st.warning(
                 f"⚠️ Missing 1st Choice for: **{m_names}** "
-                "(assigned as Forward; edit in Summary tab)."
+                "(assigned as Forward; edit in Summary)."
             )
 
         bday_msg, bday_names = get_birthday_message(w_df, "B-day")
@@ -1582,7 +1604,7 @@ if all_sheets is not None:
                     cuts_d, cuts_f = cd_a, cf_a
                     rival_logs = rl_a
 
-        if st.button("🔀 Shuffle Teams Again"):
+        if st.button("🔀 Shuffle Teams Again", type="secondary"):
             st.session_state.shuffle_seed += 1
             st.rerun()
 
