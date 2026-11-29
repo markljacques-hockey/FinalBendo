@@ -192,6 +192,79 @@ st.markdown(
         font-weight: 800;
         line-height: 1.1;
     }
+
+    /* Compact side-by-side Red & White roster cards for iPhone 17 Pro Max one-screen view */
+    .rosters-grid {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: nowrap;
+        gap: 6px;
+        width: 100%;
+        margin: 4px 0 8px 0;
+        align-items: stretch;
+    }
+    .team-card {
+        flex: 1 1 0;
+        min-width: 0;
+        border-radius: 10px;
+        padding: 6px 6px 5px 6px;
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        background-color: rgba(15, 23, 42, 0.35);
+    }
+    .team-card-red {
+        border-top: 3px solid #ef4444;
+    }
+    .team-card-white {
+        border-top: 3px solid #e2e8f0;
+    }
+    .team-card-title {
+        font-size: 1.02rem;
+        font-weight: 800;
+        line-height: 1.15;
+        margin: 0 0 3px 0;
+    }
+    .team-card-meta {
+        font-size: 0.72rem;
+        line-height: 1.22;
+        margin-bottom: 4px;
+        opacity: 0.95;
+    }
+    .roster-table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+    }
+    .roster-table th {
+        font-size: 0.68rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.02em;
+        opacity: 0.75;
+        padding: 2px 4px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+        text-align: left;
+    }
+    .roster-table th.pos-col,
+    .roster-table td.pos-col {
+        width: 24px;
+        text-align: center;
+        padding-left: 2px;
+        padding-right: 2px;
+    }
+    .roster-table td {
+        font-size: 0.78rem;
+        font-weight: 600;
+        line-height: 1.12;
+        padding: 2.5px 4px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .roster-table tr.spare-row td {
+        background-color: #EFEFEF !important;
+        color: #222222 !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -649,6 +722,57 @@ def style_spare_rows(df, disp_cols):
         return [""] * len(row)
 
     return df[disp_cols].style.apply(highlight, axis=1)
+
+
+def build_compact_team_card_html(
+    df,
+    title,
+    card_class,
+    tot_score,
+    def_score,
+    fwd_score,
+    da_n,
+    fa_n,
+    show_top_overall=False,
+    c_cnt=0,
+    fair_score=0.0,
+    top_pos_parts=None,
+):
+    meta_lines = [
+        f"<strong>Total:</strong> {tot_score:.1f} &bull; "
+        f"<strong>D:</strong> {def_score:.1f} | <strong>F:</strong> {fwd_score:.1f}"
+    ]
+    if show_top_overall:
+        meta_lines.append(f"<strong>Top {c_cnt}:</strong> {fair_score:.1f}")
+    if top_pos_parts:
+        meta_lines.append(" | ".join(top_pos_parts))
+    meta_lines.append(f"Players: {len(df)} ({da_n} D / {fa_n} F)")
+
+    rows_html = ""
+    for _, r in df.iterrows():
+        is_s = (
+            str(r.get("Reg / Spare", "")).strip().upper() == "S"
+        )
+        tr_cls = ' class="spare-row"' if is_s else ""
+        nm = str(r.get("Full Name", "")).strip()
+        pos = str(r.get("Position", "")).strip()
+        rows_html += (
+            f"<tr{tr_cls}>"
+            f"<td>{nm}</td>"
+            f'<td class="pos-col">{pos}</td>'
+            f"</tr>"
+        )
+
+    return (
+        f'<div class="team-card {card_class}">'
+        f'<div class="team-card-title">{title}</div>'
+        f'<div class="team-card-meta">{"<br>".join(meta_lines)}</div>'
+        f'<table class="roster-table">'
+        f"<thead><tr><th>Player</th><th class=\"pos-col\">Pos</th></tr></thead>"
+        f"<tbody>{rows_html}</tbody>"
+        f"</table>"
+        f"</div>"
+    )
 
 
 def find_col(df, names):
@@ -1739,63 +1863,50 @@ if all_sheets is not None:
         top_fwd_a = get_top_n_score(ta_f, min_f)
         top_fwd_b = get_top_n_score(tb_f, min_f)
 
-        c1, c2 = st.columns(2)
-        with c1:
-            st.header("🔴 Red Team")
-            st.write(f"**Total Score:** {tot_a:.1f}")
-            if len(ta) != len(tb):
-                st.write(f"**Top {c_cnt} Score:** {fair_a:.1f}")
-            st.write(
-                f"**Defense Score:** {def_a:.1f} | "
-                f"**Forward Score:** {fwd_a:.1f}"
-            )
-            top_pos_a = []
-            if da_n != db_n:
-                top_pos_a.append(
-                    f"**Top {min_d} Defense Score:** {top_def_a:.1f}"
-                )
-            if fa_n != fb_n:
-                top_pos_a.append(
-                    f"**Top {min_f} Forward Score:** {top_fwd_a:.1f}"
-                )
-            if top_pos_a:
-                st.write(" | ".join(top_pos_a))
-            st.write(f"Players: {len(ta)} ({da_n} D / {fa_n} F)")
-            h_a = (len(ta) + 1) * 35 + 3
-            st.dataframe(
-                style_spare_rows(ta, ["Full Name", "Position"]),
-                hide_index=True,
-                use_container_width=True,
-                height=h_a,
-            )
-        with c2:
-            st.header("⚪ White Team")
-            st.write(f"**Total Score:** {tot_b:.1f}")
-            if len(ta) != len(tb):
-                st.write(f"**Top {c_cnt} Score:** {fair_b:.1f}")
-            st.write(
-                f"**Defense Score:** {def_b:.1f} | "
-                f"**Forward Score:** {fwd_b:.1f}"
-            )
-            top_pos_b = []
-            if da_n != db_n:
-                top_pos_b.append(
-                    f"**Top {min_d} Defense Score:** {top_def_b:.1f}"
-                )
-            if fa_n != fb_n:
-                top_pos_b.append(
-                    f"**Top {min_f} Forward Score:** {top_fwd_b:.1f}"
-                )
-            if top_pos_b:
-                st.write(" | ".join(top_pos_b))
-            st.write(f"Players: {len(tb)} ({db_n} D / {fb_n} F)")
-            h_b = (len(tb) + 1) * 35 + 3
-            st.dataframe(
-                style_spare_rows(tb, ["Full Name", "Position"]),
-                hide_index=True,
-                use_container_width=True,
-                height=h_b,
-            )
+        top_pos_a = []
+        if da_n != db_n:
+            top_pos_a.append(f"<strong>Top {min_d} D:</strong> {top_def_a:.1f}")
+        if fa_n != fb_n:
+            top_pos_a.append(f"<strong>Top {min_f} F:</strong> {top_fwd_a:.1f}")
+
+        top_pos_b = []
+        if da_n != db_n:
+            top_pos_b.append(f"<strong>Top {min_d} D:</strong> {top_def_b:.1f}")
+        if fa_n != fb_n:
+            top_pos_b.append(f"<strong>Top {min_f} F:</strong> {top_fwd_b:.1f}")
+
+        red_card_html = build_compact_team_card_html(
+            ta,
+            "🔴 Red Team",
+            "team-card-red",
+            tot_a,
+            def_a,
+            fwd_a,
+            da_n,
+            fa_n,
+            show_top_overall=(len(ta) != len(tb)),
+            c_cnt=c_cnt,
+            fair_score=fair_a,
+            top_pos_parts=top_pos_a,
+        )
+        white_card_html = build_compact_team_card_html(
+            tb,
+            "⚪ White Team",
+            "team-card-white",
+            tot_b,
+            def_b,
+            fwd_b,
+            db_n,
+            fb_n,
+            show_top_overall=(len(ta) != len(tb)),
+            c_cnt=c_cnt,
+            fair_score=fair_b,
+            top_pos_parts=top_pos_b,
+        )
+        st.markdown(
+            f'<div class="rosters-grid">{red_card_html}{white_card_html}</div>',
+            unsafe_allow_html=True,
+        )
 
         if not cuts_d.empty or not cuts_f.empty:
             st.error(f"🚫 Cuts: {len(cuts_d)} D, {len(cuts_f)} F")
