@@ -17,9 +17,90 @@ except ImportError:
 
 st.set_page_config(page_title="Hockey Team Balancer", layout="wide")
 
+# Mobile-first CSS for green tab buttons (with transparency toggle) & side-by-side player counts
+st.markdown(
+    """
+    <style>
+    /* Style tab bar into clear, larger green buttons */
+    div[data-baseweb="tab-list"] {
+        gap: 10px;
+        flex-wrap: wrap;
+        border-bottom: none !important;
+        padding-bottom: 6px;
+    }
+    div[data-baseweb="tab-highlight"],
+    div[data-baseweb="tab-border"] {
+        display: none !important;
+    }
+    button[data-baseweb="tab"] {
+        background-color: rgba(22, 163, 74, 0.16) !important;
+        color: #14532d !important;
+        border: 2px solid rgba(22, 163, 74, 0.55) !important;
+        border-radius: 10px !important;
+        padding: 12px 18px !important;
+        min-height: 50px !important;
+        transition: all 0.18s ease-in-out;
+    }
+    button[data-baseweb="tab"] p,
+    button[data-baseweb="tab"] span,
+    button[data-baseweb="tab"] div {
+        font-size: 1.08rem !important;
+        font-weight: 700 !important;
+        color: inherit !important;
+    }
+    button[data-baseweb="tab"][aria-selected="true"] {
+        background-color: rgba(22, 163, 74, 0.92) !important;
+        color: #ffffff !important;
+        border-color: #15803d !important;
+        box-shadow: 0 3px 8px rgba(22, 163, 74, 0.28);
+    }
+    button[data-baseweb="tab"]:hover {
+        background-color: rgba(22, 163, 74, 0.30) !important;
+    }
+    button[data-baseweb="tab"][aria-selected="true"]:hover {
+        background-color: rgba(22, 163, 74, 0.96) !important;
+    }
+
+    /* Side-by-side game-day player counters on iPhone & desktop */
+    .day-metrics-row {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: nowrap;
+        gap: 10px;
+        margin: 8px 0 14px 0;
+        width: 100%;
+    }
+    .day-metric-card {
+        flex: 1 1 0;
+        min-width: 0;
+        background-color: rgba(22, 163, 74, 0.08);
+        border: 1px solid rgba(22, 163, 74, 0.28);
+        border-radius: 10px;
+        padding: 10px 12px;
+        text-align: center;
+    }
+    .day-metric-label {
+        font-size: 0.92rem;
+        font-weight: 600;
+        opacity: 0.85;
+        margin-bottom: 4px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .day-metric-value {
+        font-size: 1.85rem;
+        font-weight: 800;
+        line-height: 1.1;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 # PASTE YOUR GOOGLE SHEET URL BETWEEN THE QUOTES BELOW:
 DEFAULT_GOOGLE_SHEET_URL = (
-    "https://docs.google.com/spreadsheets/d/1zUnLUXHHjZpkA-g_3a3gxIn8I0N0ujuvSe3N3BpdPb8/edit?usp=sharing"
+    "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID_HERE/edit"
 )
 
 if "shuffle_seed" not in st.session_state:
@@ -1014,10 +1095,18 @@ if all_sheets is not None:
             "Tap any phone number to text, or use the quick text launcher below."
         )
 
-        m_cols = st.columns(len(valid_sheets))
-        for idx, day in enumerate(valid_sheets):
+        # Render game-day counters side-by-side even on narrow iPhone viewports
+        cards_html = '<div class="day-metrics-row">'
+        for day in valid_sheets:
             cnt = int(st.session_state.summary_df[day].sum())
-            m_cols[idx].metric(label=f"{day} Players In", value=cnt)
+            cards_html += (
+                f'<div class="day-metric-card">'
+                f'<div class="day-metric-label">{day} Players In</div>'
+                f'<div class="day-metric-value">{cnt}</div>'
+                f"</div>"
+            )
+        cards_html += "</div>"
+        st.markdown(cards_html, unsafe_allow_html=True)
 
         # Read selected SMS day from session state (defaults to first valid sheet)
         sms_day = st.session_state.get("sms_target_day", valid_sheets[0])
@@ -1297,15 +1386,12 @@ if all_sheets is not None:
         MIN_D_TOTAL = 6
         MIN_F_TOTAL = 12
         moved_f_to_d = False
-        moved_d_to_f = False
 
         def sort_2nd_choice_cands(df_cands, protect_gary=False):
             c = df_cands.copy()
             if c.empty:
                 return c
             if seed > 0:
-                # On shuffle, rotate among eligible Regulars (and Spares after)
-                # while keeping Gary Fera protected at the end on his restricted days
                 c = c.sample(frac=1, random_state=seed)
                 if protect_gary:
                     c["Is_Gary"] = (
@@ -1336,8 +1422,7 @@ if all_sheets is not None:
                     ).drop(columns=["Is_Gary"])
             return c
 
-        # 1. Promote F -> D ONLY if we are genuinely short on Defense AND have enough
-        #    Forwards to spare (so we never promote F -> D and demote D -> F on the same day).
+        # 1. Promote F -> D ONLY if genuinely short on Defense AND enough Forwards remain
         if len(pool_d) < TARGET_D:
             if len(pool_d) < MIN_D_TOTAL:
                 needed_min = MIN_D_TOTAL - len(pool_d)
@@ -1397,7 +1482,6 @@ if all_sheets is not None:
                     conv = pd.concat([c_2nd, oth.tail(rem)])
                 pool_f = pd.concat([pool_f, conv])
                 pool_d = pool_d.drop(conv.index)
-                moved_d_to_f = True
                 mv = ", ".join(conv["Full Name"])
                 st.info(
                     f"Balanced Defense (capped at 4 per team): Moved "
@@ -1426,7 +1510,6 @@ if all_sheets is not None:
                     conv = oth.tail(1)
                 pool_f = pd.concat([pool_f, conv])
                 pool_d = pool_d.drop(conv.index)
-                moved_d_to_f = True
                 mv = ", ".join(conv["Full Name"])
                 d_each = len(pool_d) // 2
                 st.info(
@@ -1449,7 +1532,6 @@ if all_sheets is not None:
                     conv_f = c_2nd_f.head(want_to_move)
                     pool_f = pd.concat([pool_f, conv_f])
                     pool_d = pool_d.drop(conv_f.index)
-                    moved_d_to_f = True
                     mv = ", ".join(conv_f["Full Name"])
                     st.info(
                         f"Filled Forward Lines (min 3 D per team): Moved "
