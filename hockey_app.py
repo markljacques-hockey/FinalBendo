@@ -17,47 +17,147 @@ except ImportError:
 
 st.set_page_config(page_title="Hockey Team Balancer", layout="wide")
 
-# Mobile-first CSS for green navigation buttons (with transparency toggle) & side-by-side player counts
+# Mobile-first CSS for green navigation buttons, side-by-side SMS day buttons (Yellow & Red),
+# and side-by-side player counts on iPhone & desktop
 st.markdown(
     """
     <style>
-    /* Primary button = Selected Green Nav Button (solid, high-contrast green) */
-    div[data-testid="stButton"] button[kind="primary"] {
-        background-color: rgba(22, 163, 74, 0.95) !important;
-        color: #ffffff !important;
-        border: 2px solid #15803d !important;
+    /* Base button sizing & typography */
+    div[data-testid="stButton"] button {
         border-radius: 12px !important;
-        padding: 14px 16px !important;
+        padding: 12px 10px !important;
         min-height: 54px !important;
-        box-shadow: 0 3px 8px rgba(22, 163, 74, 0.28) !important;
     }
-    div[data-testid="stButton"] button[kind="primary"] p,
-    div[data-testid="stButton"] button[kind="primary"] span {
-        font-size: 1.12rem !important;
+    div[data-testid="stButton"] button p,
+    div[data-testid="stButton"] button span {
+        font-size: 1.02rem !important;
         font-weight: 800 !important;
-        color: #ffffff !important;
-    }
-    div[data-testid="stButton"] button[kind="primary"]:hover {
-        background-color: rgba(21, 128, 61, 1.0) !important;
     }
 
-    /* Secondary button = Unselected Green Nav Button (light translucent green) */
-    div[data-testid="stButton"] button[kind="secondary"] {
-        background-color: rgba(22, 163, 74, 0.16) !important;
-        color: #14532d !important;
-        border: 2px solid rgba(22, 163, 74, 0.50) !important;
-        border-radius: 12px !important;
-        padding: 14px 16px !important;
-        min-height: 54px !important;
+    /* Force top navigation buttons & game-day button rows to stay side-by-side on iPhone */
+    div[data-testid="stHorizontalBlock"]:has(.st-key-nav_btn_summary),
+    div[data-testid="stHorizontalBlock"]:has(.st-key-sms_day_btn_0),
+    div[data-testid="stHorizontalBlock"]:has(.st-key-gen_day_btn_0) {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        gap: 8px !important;
     }
-    div[data-testid="stButton"] button[kind="secondary"] p,
-    div[data-testid="stButton"] button[kind="secondary"] span {
-        font-size: 1.12rem !important;
+    div[data-testid="stHorizontalBlock"]:has(.st-key-nav_btn_summary) > div[data-testid="stColumn"],
+    div[data-testid="stHorizontalBlock"]:has(.st-key-sms_day_btn_0) > div[data-testid="stColumn"],
+    div[data-testid="stHorizontalBlock"]:has(.st-key-gen_day_btn_0) > div[data-testid="stColumn"] {
+        flex: 1 1 0 !important;
+        min-width: 0 !important;
+        width: auto !important;
+    }
+
+    /* Nav Button 1: Weekly Availability Summary = EMERALD GREEN */
+    .st-key-nav_btn_summary button[kind="primary"] {
+        background-color: #16a34a !important;
+        color: #ffffff !important;
+        border: 3px solid #86efac !important;
+        box-shadow: 0 3px 10px rgba(22, 163, 74, 0.38) !important;
+    }
+    .st-key-nav_btn_summary button[kind="secondary"] {
+        background-color: rgba(22, 163, 74, 0.36) !important;
+        color: #ffffff !important;
+        border: 2px solid rgba(74, 222, 128, 0.80) !important;
+    }
+    .st-key-nav_btn_summary button p,
+    .st-key-nav_btn_summary button span {
+        color: #ffffff !important;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Nav Button 2: Generate Day Lineups = ROYAL BLUE */
+    .st-key-nav_btn_lineups button[kind="primary"] {
+        background-color: #2563eb !important;
+        color: #ffffff !important;
+        border: 3px solid #93c5fd !important;
+        box-shadow: 0 3px 10px rgba(37, 99, 235, 0.38) !important;
+    }
+    .st-key-nav_btn_lineups button[kind="secondary"] {
+        background-color: rgba(37, 99, 235, 0.36) !important;
+        color: #ffffff !important;
+        border: 2px solid rgba(96, 165, 250, 0.80) !important;
+    }
+    .st-key-nav_btn_lineups button p,
+    .st-key-nav_btn_lineups button span {
+        color: #ffffff !important;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+
+    /* First Game-Day Button (SMS & Lineups) = YELLOW */
+    .st-key-sms_day_btn_0 button[kind="primary"],
+    .st-key-gen_day_btn_0 button[kind="primary"] {
+        background-color: #facc15 !important;
+        color: #111827 !important;
+        border: 3px solid #fef08a !important;
+        box-shadow: 0 3px 10px rgba(250, 204, 21, 0.40) !important;
+    }
+    .st-key-sms_day_btn_0 button[kind="secondary"],
+    .st-key-gen_day_btn_0 button[kind="secondary"] {
+        background-color: rgba(250, 204, 21, 0.38) !important;
+        color: #ffffff !important;
+        border: 2px solid rgba(250, 204, 21, 0.80) !important;
+    }
+    .st-key-sms_day_btn_0 button[kind="primary"] p,
+    .st-key-sms_day_btn_0 button[kind="primary"] span,
+    .st-key-gen_day_btn_0 button[kind="primary"] p,
+    .st-key-gen_day_btn_0 button[kind="primary"] span {
+        color: #111827 !important;
+        font-weight: 800 !important;
+        text-shadow: none !important;
+    }
+    .st-key-sms_day_btn_0 button[kind="secondary"] p,
+    .st-key-sms_day_btn_0 button[kind="secondary"] span,
+    .st-key-gen_day_btn_0 button[kind="secondary"] p,
+    .st-key-gen_day_btn_0 button[kind="secondary"] span {
+        color: #ffffff !important;
         font-weight: 700 !important;
-        color: #14532d !important;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
     }
-    div[data-testid="stButton"] button[kind="secondary"]:hover {
-        background-color: rgba(22, 163, 74, 0.28) !important;
+
+    /* Second Game-Day Button (SMS & Lineups) = RED */
+    .st-key-sms_day_btn_1 button[kind="primary"],
+    .st-key-gen_day_btn_1 button[kind="primary"] {
+        background-color: #dc2626 !important;
+        color: #ffffff !important;
+        border: 3px solid #fca5a5 !important;
+        box-shadow: 0 3px 10px rgba(220, 38, 38, 0.40) !important;
+    }
+    .st-key-sms_day_btn_1 button[kind="secondary"],
+    .st-key-gen_day_btn_1 button[kind="secondary"] {
+        background-color: rgba(220, 38, 38, 0.38) !important;
+        color: #ffffff !important;
+        border: 2px solid rgba(248, 113, 113, 0.80) !important;
+    }
+    .st-key-sms_day_btn_1 button p,
+    .st-key-sms_day_btn_1 button span,
+    .st-key-gen_day_btn_1 button p,
+    .st-key-gen_day_btn_1 button span {
+        color: #ffffff !important;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Shuffle Teams Again Button = High-Contrast Bright White Text */
+    .st-key-shuffle_teams_btn button {
+        background-color: #4f46e5 !important;
+        color: #ffffff !important;
+        border: 2px solid #a5b4fc !important;
+        box-shadow: 0 3px 10px rgba(79, 70, 229, 0.35) !important;
+    }
+    .st-key-shuffle_teams_btn button p,
+    .st-key-shuffle_teams_btn button span,
+    .st-key-shuffle_teams_btn button div {
+        color: #ffffff !important;
+        font-size: 1.08rem !important;
+        font-weight: 800 !important;
+        opacity: 1 !important;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35) !important;
+    }
+    .st-key-shuffle_teams_btn button:hover {
+        background-color: #4338ca !important;
     }
 
     /* Side-by-side game-day player counters on iPhone & desktop */
@@ -1084,7 +1184,7 @@ if all_sheets is not None:
         )
         st.session_state.sig = sig
 
-    # True Green Navigation Buttons (solid green when selected, translucent green when inactive)
+    # True Green Navigation Buttons (solid green when selected, bright text on translucent green when inactive)
     nav_c1, nav_c2 = st.columns(2)
     with nav_c1:
         is_sum = st.session_state.active_view == "summary"
@@ -1133,6 +1233,7 @@ if all_sheets is not None:
         sms_day = st.session_state.get("sms_target_day", valid_sheets[0])
         if sms_day not in valid_sheets:
             sms_day = valid_sheets[0]
+            st.session_state["sms_target_day"] = sms_day
 
         # Build clickable SMS link column with personalized pre-filled invite
         def make_row_sms(row):
@@ -1208,41 +1309,37 @@ if all_sheets is not None:
         for col in editable_cols:
             st.session_state.summary_df[col] = edited[col]
 
-        btn_c1, btn_c2 = st.columns([2, 2])
-        with btn_c1:
-            if st.button(
-                "💾 Save Changes to Google Sheet",
-                type="primary",
-                use_container_width=True,
-            ):
-                with st.spinner("Saving to Google Sheets..."):
-                    ok, msg = save_changes_to_google_sheet(
-                        sheet_url.strip(),
-                        st.session_state.summary_df,
-                        valid_sheets,
-                    )
-                if ok:
-                    load_google_sheet_data.clear()
-                    st.success(f"✅ {msg}")
-                else:
-                    st.error(f"❌ {msg}")
-
-        with btn_c2:
-            if st.button(
-                "↩️ Reset Checkboxes to Sheet Defaults",
-                type="secondary",
-                use_container_width=True,
-            ):
-                st.session_state.summary_df = build_summary_table(
-                    all_sheets, valid_sheets, master_name
+        if st.button(
+            "💾 Save Changes to Google Sheet",
+            type="primary",
+            use_container_width=True,
+        ):
+            with st.spinner("Saving to Google Sheets..."):
+                ok, msg = save_changes_to_google_sheet(
+                    sheet_url.strip(),
+                    st.session_state.summary_df,
+                    valid_sheets,
                 )
-                st.rerun()
+            if ok:
+                load_google_sheet_data.clear()
+                st.success(f"✅ {msg}")
+            else:
+                st.error(f"❌ {msg}")
 
-        sms_day = st.selectbox(
-            "Game Day for SMS Text Invite:",
-            valid_sheets,
-            key="sms_target_day",
-        )
+        st.markdown("**Game Day for SMS Text Invite:**")
+        sms_btn_cols = st.columns(len(valid_sheets))
+        for idx, day_opt in enumerate(valid_sheets):
+            with sms_btn_cols[idx]:
+                is_sel = sms_day == day_opt
+                btn_lbl = f"✅ {day_opt}" if is_sel else day_opt
+                if st.button(
+                    btn_lbl,
+                    type="primary" if is_sel else "secondary",
+                    use_container_width=True,
+                    key=f"sms_day_btn_{idx}",
+                ):
+                    st.session_state["sms_target_day"] = day_opt
+                    st.rerun()
 
         with st.expander("📱 Quick Text / Edit Phone Numbers", expanded=False):
             phone_players = st.session_state.summary_df[
@@ -1293,9 +1390,25 @@ if all_sheets is not None:
             st.session_state.summary_df["Phone"] = phone_edit_df["Phone"]
 
     else:
-        sel_day = st.selectbox(
-            "Select Game Day to Generate Lineups:", valid_sheets
-        )
+        sel_day = st.session_state.get("gen_target_day", valid_sheets[0])
+        if sel_day not in valid_sheets:
+            sel_day = valid_sheets[0]
+            st.session_state["gen_target_day"] = sel_day
+
+        st.markdown("**Select Game Day to Generate Lineups:**")
+        gen_btn_cols = st.columns(len(valid_sheets))
+        for idx, day_opt in enumerate(valid_sheets):
+            with gen_btn_cols[idx]:
+                is_sel = sel_day == day_opt
+                btn_lbl = f"✅ {day_opt}" if is_sel else day_opt
+                if st.button(
+                    btn_lbl,
+                    type="primary" if is_sel else "secondary",
+                    use_container_width=True,
+                    key=f"gen_day_btn_{idx}",
+                ):
+                    st.session_state["gen_target_day"] = day_opt
+                    st.rerun()
         is_mon = "monday" in sel_day.strip().lower()
         is_wed = "wednesday" in sel_day.strip().lower()
         seed = st.session_state.shuffle_seed
@@ -1604,7 +1717,12 @@ if all_sheets is not None:
                     cuts_d, cuts_f = cd_a, cf_a
                     rival_logs = rl_a
 
-        if st.button("🔀 Shuffle Teams Again", type="secondary"):
+        if st.button(
+            "🔀 Shuffle Teams Again",
+            type="secondary",
+            use_container_width=True,
+            key="shuffle_teams_btn",
+        ):
             st.session_state.shuffle_seed += 1
             st.rerun()
 
