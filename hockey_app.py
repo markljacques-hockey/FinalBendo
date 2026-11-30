@@ -430,6 +430,17 @@ def status_rank_val(status):
 
 
 # --- GOOGLE SHEETS I/O ---
+@st.cache_resource
+def _authorize_gspread_cached(creds_json_str):
+    creds_dict = json.loads(creds_json_str)
+    scopes = [
+        "https://www.googleapis.com/auth/spreadsheets",
+        "https://www.googleapis.com/auth/drive",
+    ]
+    creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
+    return gspread.authorize(creds)
+
+
 def get_gspread_client():
     if not HAS_GSPREAD:
         return None, "gspread library not installed."
@@ -437,13 +448,8 @@ def get_gspread_client():
         return None, "gcp_service_account not found in Streamlit Secrets."
     try:
         raw_secret = st.secrets["gcp_service_account"]
-        creds_dict = json.loads(raw_secret) if isinstance(raw_secret, str) else dict(raw_secret)
-        scopes = [
-            "https://www.googleapis.com/auth/spreadsheets",
-            "https://www.googleapis.com/auth/drive",
-        ]
-        creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
-        return gspread.authorize(creds), None
+        creds_json_str = raw_secret if isinstance(raw_secret, str) else json.dumps(dict(raw_secret))
+        return _authorize_gspread_cached(creds_json_str), None
     except Exception as e:
         return None, f"Service account auth error: {e}"
 
@@ -486,10 +492,10 @@ def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets):
 
         updated_tabs = []
         checked_info = []
+        ws_by_title = {ws.title: ws for ws in spreadsheet.worksheets()}
         for day in valid_sheets:
-            try:
-                ws = spreadsheet.worksheet(day)
-            except Exception:
+            ws = ws_by_title.get(day)
+            if ws is None:
                 continue
 
             all_vals = ws.get_all_values()
@@ -963,6 +969,10 @@ def build_compact_team_card_html(
     )
 
 
+def _set_state_val(key, val):
+    st.session_state[key] = val
+
+
 def render_day_selector_buttons(valid_sheets, state_key, key_prefix):
     selected = st.session_state.get(state_key, valid_sheets[0])
     if selected not in valid_sheets:
@@ -972,15 +982,15 @@ def render_day_selector_buttons(valid_sheets, state_key, key_prefix):
     for idx, day_opt in enumerate(valid_sheets):
         with cols[idx]:
             is_sel = selected == day_opt
-            if st.button(
+            st.button(
                 f"✅ {day_opt}" if is_sel else day_opt,
                 type="primary" if is_sel else "secondary",
                 use_container_width=True,
                 key=f"{key_prefix}_{idx}",
-            ):
-                st.session_state[state_key] = day_opt
-                st.rerun()
-    return selected
+                on_click=_set_state_val,
+                args=(state_key, day_opt),
+            )
+    return st.session_state.get(state_key, selected)
 
 
 # --- MAIN APP ---
@@ -991,15 +1001,15 @@ has_valid_url = bool(sheet_url) and ("YOUR_SHEET_ID_HERE" not in sheet_url)
 
 top_c1, top_c2 = st.columns(2)
 with top_c1:
-    if has_valid_url:
-        st.link_button("📄 Open Google Sheet", sheet_url, use_container_width=True)
-    else:
-        st.button("📄 Open Google Sheet", disabled=True, use_container_width=True, key="disabled_sheet_btn")
-with top_c2:
     if st.button("🔄 Refresh Sheet", type="secondary", use_container_width=True, key="refresh_sheet_btn"):
         load_google_sheet_data.clear()
         st.session_state.pop("summary_df", None)
         st.rerun()
+with top_c2:
+    if has_valid_url:
+        st.link_button("📄 Open Google Sheet", sheet_url, use_container_width=True)
+    else:
+        st.button("📄 Open Google Sheet", disabled=True, use_container_width=True, key="disabled_sheet_btn")
 
 if not has_valid_url:
     entered_url = st.text_input(
@@ -1034,23 +1044,23 @@ if st.session_state.get("sig") != sig or "summary_df" not in st.session_state:
 # Top Navigation Buttons (Emerald Green & Royal Blue side-by-side)
 nav_c1, nav_c2 = st.columns(2)
 with nav_c1:
-    if st.button(
+    st.button(
         "📋 Weekly Availability Summary",
         type="primary" if st.session_state.active_view == "summary" else "secondary",
         use_container_width=True,
         key="nav_btn_summary",
-    ):
-        st.session_state.active_view = "summary"
-        st.rerun()
+        on_click=_set_state_val,
+        args=("active_view", "summary"),
+    )
 with nav_c2:
-    if st.button(
+    st.button(
         "🏒 Generate Day Lineups",
         type="primary" if st.session_state.active_view == "lineups" else "secondary",
         use_container_width=True,
         key="nav_btn_lineups",
-    ):
-        st.session_state.active_view = "lineups"
-        st.rerun()
+        on_click=_set_state_val,
+        args=("active_view", "lineups"),
+    )
 
 st.divider()
 
@@ -1123,9 +1133,16 @@ if st.session_state.active_view == "summary":
         width=0,
     )
 
+    def _norm_series(s, col_name):
+        if col_name in valid_sheets:
+            return s.fillna(False).astype(bool).tolist()
+        if col_name == "Score":
+            return pd.to_numeric(s, errors="coerce").fillna(0.0).round(2).tolist()
+        return s.fillna("").astype(str).str.strip().tolist()
+
     has_table_changes = False
     for col in disp_cols:
-        if not st.session_state.summary_df[col].equals(edited[col]):
+        if _norm_series(st.session_state.summary_df[col], col) != _norm_series(edited[col], col):
             has_table_changes = True
         st.session_state.summary_df[col] = edited[col]
 
@@ -1146,11 +1163,6 @@ if st.session_state.active_view == "summary":
             st.error(sync_state[1])
     else:
         st.caption("🔄 Auto-sync active — any table edit saves directly to Google Sheets.")
-
-    sms_day = st.session_state.get("sms_target_day", valid_sheets[0])
-    if sms_day not in valid_sheets:
-        sms_day = valid_sheets[0]
-        st.session_state["sms_target_day"] = sms_day
 
     st.subheader("Spares")
     st.markdown("#### 📱 Quick Text / Call Spares")
