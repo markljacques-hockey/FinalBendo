@@ -430,9 +430,18 @@ def get_top_n_score(df, n):
     return float(df.sort_values(by="Score", ascending=False).head(n)["Score"].sum())
 
 
+def is_ir_status(status):
+    s = str(status).strip().upper()
+    return "IR" in re.split(r"[^A-Z0-9]+", s)
+
+
 def status_rank_val(status):
     s = str(status).strip().upper()
-    return 0 if s == "R" else (1 if s == "S" else 2)
+    if is_ir_status(s):
+        return 2
+    if s == "R" or s.startswith("R "):
+        return 0
+    return 1
 
 
 # --- GOOGLE SHEETS I/O ---
@@ -483,7 +492,7 @@ def load_google_sheet_data(sheet_url):
         )
 
 
-def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets):
+def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets, master_name=None):
     client, err = get_gspread_client()
     if err:
         return False, err
@@ -496,14 +505,20 @@ def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets):
         sheet_title = spreadsheet.title
         summary_map = {r["Key"]: r for _, r in summary_df.iterrows()}
 
+        ws_by_title = {ws.title: ws for ws in spreadsheet.worksheets()}
+        if not master_name:
+            master_name = next((t for t in ws_by_title if "master" in t.lower()), None)
+
+        tabs_to_sync = ([master_name] if master_name else []) + list(valid_sheets)
         updated_tabs = []
         checked_info = []
-        ws_by_title = {ws.title: ws for ws in spreadsheet.worksheets()}
-        for day in valid_sheets:
-            ws = ws_by_title.get(day)
+
+        for tab_name in tabs_to_sync:
+            ws = ws_by_title.get(tab_name)
             if ws is None:
                 continue
 
+            is_master_tab = (master_name is not None and tab_name == master_name)
             all_vals = ws.get_all_values()
             if len(all_vals) < 2:
                 continue
@@ -511,7 +526,11 @@ def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets):
             hdr_idx, norm_h = None, []
             for candidate_r in range(min(5, len(all_vals))):
                 test_h = ["".join(str(h).lower().split()) for h in all_vals[candidate_r]]
-                if "availability" in test_h or "avail" in test_h:
+                if is_master_tab:
+                    if any(k in test_h for k in ("name", "fullname", "first_name", "firstname")):
+                        hdr_idx, norm_h = candidate_r, test_h
+                        break
+                elif "availability" in test_h or "avail" in test_h:
                     hdr_idx, norm_h = candidate_r, test_h
                     break
             if hdr_idx is None:
@@ -521,7 +540,7 @@ def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets):
                 return next((norm_h.index(t) for t in targets if t in norm_h), None)
 
             idx_avail = find_idx(["availability", "avail"])
-            if idx_avail is None:
+            if not is_master_tab and idx_avail is None:
                 continue
 
             idx_name = find_idx(["name", "fullname"])
@@ -533,6 +552,9 @@ def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets):
             idx_reg = find_idx(["reg/spare", "status"])
             idx_notes = find_idx(["notes", "note"])
             idx_phone = find_idx(["phone", "phonenumber", "cell", "mobile"])
+            idx_days = find_idx(["days", "day"])
+            if idx_days is None and is_master_tab and len(norm_h) > 1 and norm_h[1] == "":
+                idx_days = 1
 
             cells_to_update = []
             matched_rows = 0
@@ -555,16 +577,18 @@ def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets):
                 s_row = summary_map[matched_key]
                 sheet_row_num = r_idx + 1
 
-                cur_avail = str(row_vals[idx_avail]).strip().upper() if idx_avail < len(row_vals) else ""
-                if bool(s_row[day]) != cur_avail.startswith("Y"):
-                    cells_to_update.append(
-                        gspread.Cell(sheet_row_num, idx_avail + 1, "Y" if bool(s_row[day]) else "N")
-                    )
+                if not is_master_tab and idx_avail is not None and tab_name in s_row:
+                    cur_avail = str(row_vals[idx_avail]).strip().upper() if idx_avail < len(row_vals) else ""
+                    if bool(s_row[tab_name]) != cur_avail.startswith("Y"):
+                        cells_to_update.append(
+                            gspread.Cell(sheet_row_num, idx_avail + 1, "Y" if bool(s_row[tab_name]) else "N")
+                        )
 
                 for c_idx, new_v in [
                     (idx_1st, str(s_row["1st Choice"]).strip()),
                     (idx_2nd, str(s_row["2nd Choice"]).strip()),
                     (idx_reg, str(s_row["Reg / Spare"]).strip()),
+                    (idx_days, str(s_row["Days"]).strip()),
                     (idx_notes, str(s_row["Notes"]).strip()),
                     (idx_phone, str(s_row["Phone"]).strip()),
                 ]:
@@ -583,10 +607,10 @@ def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets):
                     if abs(new_sc - old_sc) > 0.01:
                         cells_to_update.append(gspread.Cell(sheet_row_num, idx_score + 1, new_sc))
 
-            checked_info.append(f"{day}: {matched_rows} rows")
+            checked_info.append(f"{tab_name}: {matched_rows} rows")
             if cells_to_update:
                 ws.update_cells(cells_to_update, value_input_option="USER_ENTERED")
-                updated_tabs.append(f"{day} ({len(cells_to_update)} cells)")
+                updated_tabs.append(f"{tab_name} ({len(cells_to_update)} cells)")
 
         if updated_tabs:
             return True, f"Saved to '{sheet_title}': {', '.join(updated_tabs)}"
@@ -658,7 +682,8 @@ def build_summary_table(all_sheets, valid_sheets, master_name):
     def upsert_player(r, avail_day=None, avail_val=False):
         k = r["Key"]
         if k not in players:
-            reg = r["Reg / Spare"] if r["Reg / Spare"] in ["R", "S", "IR"] else "S"
+            raw_reg = str(r["Reg / Spare"]).strip().upper()
+            reg = raw_reg if raw_reg and raw_reg != "NAN" else "S"
             row_obj = {
                 "Key": k,
                 "Full Name": r["Full Name"],
@@ -676,7 +701,7 @@ def build_summary_table(all_sheets, valid_sheets, master_name):
                 row_obj[d] = False
             players[k] = row_obj
         else:
-            for c in ["Days", "1st Choice", "2nd Choice", "Email", "Phone", "Notes"]:
+            for c in ["Reg / Spare", "Days", "1st Choice", "2nd Choice", "Email", "Phone", "Notes"]:
                 if not players[k][c] and r[c]:
                     players[k][c] = r[c]
             if players[k]["Score"] == 0 and r["Score"] > 0:
@@ -695,7 +720,12 @@ def build_summary_table(all_sheets, valid_sheets, master_name):
     out = pd.DataFrame(list(players.values()))
     if not out.empty:
         out["Sort_R"] = out["Reg / Spare"].apply(status_rank_val)
-        out = out.sort_values(by=["Sort_R", "Full Name"]).drop(columns=["Sort_R"]).reset_index(drop=True)
+        out["Sort_First"] = out["Full Name"].apply(lambda n: str(n).strip().lower())
+        out = (
+            out.sort_values(by=["Sort_R", "Sort_First"], kind="mergesort")
+            .drop(columns=["Sort_R", "Sort_First"])
+            .reset_index(drop=True)
+        )
     return out
 
 
@@ -826,8 +856,13 @@ def build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=0):
         pd_w, pf_w = put_back(o1, pd_w, pf_w)
         pd_w, pf_w = put_back(o2, pd_w, pf_w)
 
-    pd_w = pd_w.sort_values(by=["Status_Rank", "Score"], ascending=[True, False], kind="mergesort")
-    pf_w = pf_w.sort_values(by=["Status_Rank", "Score"], ascending=[True, False], kind="mergesort")
+    for df_pool in (pd_w, pf_w):
+        if "Sort_First" not in df_pool.columns:
+            df_pool["Sort_First"] = df_pool["Full Name"].apply(lambda n: str(n).strip().lower())
+        if "Eff_Score" not in df_pool.columns:
+            df_pool["Eff_Score"] = df_pool.apply(lambda r: -1e9 if r["Status_Rank"] == 2 else float(r["Score"]), axis=1)
+    pd_w = pd_w.sort_values(by=["Status_Rank", "Eff_Score", "Sort_First"], ascending=[True, False, True], kind="mergesort")
+    pf_w = pf_w.sort_values(by=["Status_Rank", "Eff_Score", "Sort_First"], ascending=[True, False, True], kind="mergesort")
 
     tot_pre_d = sum(1 for p in pre_a + pre_b if p["Assigned_Pos"] == "D")
     tot_pre_f = sum(1 for p in pre_a + pre_b if p["Assigned_Pos"] == "F")
@@ -900,7 +935,7 @@ def build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=0):
 def style_spare_rows(df, disp_cols):
     if df.empty or "Reg / Spare" not in df.columns:
         return df[disp_cols]
-    is_spare = df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper() == "S"
+    is_spare = df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper().str.startswith("S")
     return df[disp_cols].style.apply(
         lambda row: ["background-color: #EFEFEF; color: #333333"] * len(row) if is_spare.loc[row.name] else [""] * len(row),
         axis=1,
@@ -961,7 +996,7 @@ def build_compact_team_card_html(
 
     rows_html = []
     for _, r in df.iterrows():
-        tr_cls = ' class="spare-row"' if str(r.get("Reg / Spare", "")).strip().upper() == "S" else ""
+        tr_cls = ' class="spare-row"' if str(r.get("Reg / Spare", "")).strip().upper().startswith("S") else ""
         nm = str(r.get("Full Name", "")).strip()
         pos = str(r.get("Position", "")).strip()
         rows_html.append(f'<tr{tr_cls}><td>{nm}</td><td class="pos-col">{pos}</td></tr>')
@@ -1084,7 +1119,11 @@ if st.session_state.active_view == "summary":
     disp_cols = ["Full Name", "Reg / Spare", "Days"] + valid_sheets + ["Phone", "1st Choice", "2nd Choice", "Score", "Notes"]
     cfg = {
         "Full Name": st.column_config.TextColumn("Player Name", disabled=True, pinned=True),
-        "Reg / Spare": st.column_config.SelectboxColumn("Reg / Spare", options=["R", "S", "IR"], width="small"),
+        "Reg / Spare": st.column_config.TextColumn(
+            "Reg / Spare",
+            help="e.g. R, S, IR, S - IR (any IR entry sorts to the bottom alphabetically)",
+            width="small",
+        ),
         "Days": st.column_config.SelectboxColumn(
             "Days", help="M = Monday, MW = Mon & Wed, W = Wednesday", options=["M", "MW", "W", ""], width="small"
         ),
@@ -1153,8 +1192,20 @@ if st.session_state.active_view == "summary":
         st.session_state.summary_df[col] = edited[col]
 
     if has_table_changes:
+        st.session_state.summary_df["Reg / Spare"] = (
+            st.session_state.summary_df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper()
+        )
+        st.session_state.summary_df["Sort_R"] = st.session_state.summary_df["Reg / Spare"].apply(status_rank_val)
+        st.session_state.summary_df["Sort_First"] = st.session_state.summary_df["Full Name"].apply(
+            lambda n: str(n).strip().lower()
+        )
+        st.session_state.summary_df = (
+            st.session_state.summary_df.sort_values(by=["Sort_R", "Sort_First"], kind="mergesort")
+            .drop(columns=["Sort_R", "Sort_First"])
+            .reset_index(drop=True)
+        )
         with st.spinner("Auto-saving to Google Sheets..."):
-            ok, msg = save_changes_to_google_sheet(sheet_url.strip(), st.session_state.summary_df, valid_sheets)
+            ok, msg = save_changes_to_google_sheet(sheet_url.strip(), st.session_state.summary_df, valid_sheets, master_name=master_name)
         if ok:
             load_google_sheet_data.clear()
             st.session_state["last_auto_sync"] = ("ok", f"✅ Auto-saved ({datetime.now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
@@ -1174,7 +1225,8 @@ if st.session_state.active_view == "summary":
     st.markdown("#### 📱 Quick Text / Call Spares")
     sms_day = render_day_selector_buttons(valid_sheets, "sms_target_day", "sms_day_btn")
 
-    is_spare_mask = st.session_state.summary_df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper() == "S"
+    reg_series = st.session_state.summary_df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper()
+    is_spare_mask = reg_series.str.startswith("S") & (~reg_series.apply(is_ir_status))
     has_phone_mask = st.session_state.summary_df["Phone"].apply(lambda p: normalize_e164_phone(p) != "")
     spare_players = st.session_state.summary_df[is_spare_mask & has_phone_mask].reset_index(drop=True)
 
@@ -1244,7 +1296,13 @@ else:
 
     avail = avail.sample(frac=1, random_state=seed).reset_index(drop=True)
     avail["Status_Rank"] = avail["Reg / Spare"].apply(status_rank_val)
-    avail = avail.sort_values(by=["Status_Rank", "Score"], ascending=[True, False], kind="mergesort")
+    avail["Sort_First"] = avail["Full Name"].apply(lambda n: str(n).strip().lower())
+    avail["Eff_Score"] = avail.apply(lambda r: -1e9 if r["Status_Rank"] == 2 else float(r["Score"]), axis=1)
+    avail = avail.sort_values(
+        by=["Status_Rank", "Eff_Score", "Sort_First"],
+        ascending=[True, False, True],
+        kind="mergesort",
+    )
 
     pool_d = avail[avail["1st Choice"] == "D"].copy()
     pool_f = avail[avail["1st Choice"] != "D"].copy()
