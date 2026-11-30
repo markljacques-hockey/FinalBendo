@@ -315,6 +315,12 @@ st.markdown(
         overflow: hidden;
         text-overflow: ellipsis;
     }
+    .spare-row-days {
+        font-size: 0.74rem;
+        font-weight: 700;
+        color: #4b5563;
+        margin-left: 5px;
+    }
     .spare-row-phone {
         font-size: 0.80rem;
         font-weight: 600;
@@ -1177,6 +1183,8 @@ if st.session_state.active_view == "summary":
         rows_html = ['<div class="spare-list-wrap">']
         for _, pr in spare_players.iterrows():
             nm = str(pr["Full Name"]).strip()
+            days_val = str(pr.get("Days", "")).strip()
+            days_html = f'<span class="spare-row-days">({days_val})</span>' if days_val and days_val.lower() != "nan" else ""
             disp_p = format_phone_display(pr["Phone"])
             invite_msg = build_invite_sms_text(get_first_name(nm), sms_day)
             sms_href = format_sms_link(pr["Phone"], invite_msg)
@@ -1184,7 +1192,7 @@ if st.session_state.active_view == "summary":
             rows_html.append(
                 f'<div class="spare-row-card">'
                 f'<div class="spare-row-info">'
-                f'<div class="spare-row-name">{nm}</div>'
+                f'<div class="spare-row-name">{nm}{days_html}</div>'
                 f'<div class="spare-row-phone">{disp_p}</div>'
                 f'</div>'
                 f'<div class="spare-row-actions">'
