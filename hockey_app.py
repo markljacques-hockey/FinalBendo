@@ -417,10 +417,7 @@ def format_tel_link(phone_val):
 def build_invite_sms_text(first_name, game_day):
     return (
         f"Hi {first_name}. Are you available to play {game_day} at WFCU "
-        f"at 8:50 a.m.? Let me know ASAP please so I know if I have to "
-        f"get anyone else. I may have reached out to various people to "
-        f"fill the open spot(s) and the position(s) will be filled as "
-        f"people get back to me. Thanks"
+        f"at 8:50 a.m.? Thanks"
     )
 
 
