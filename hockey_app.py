@@ -415,10 +415,7 @@ def format_tel_link(phone_val):
 
 
 def build_invite_sms_text(first_name, game_day):
-    return (
-        f"Hi {first_name}. Are you available to play {game_day} at WFCU "
-        f"at 8:50 a.m.? Thanks"
-    )
+    return f"Hi {first_name}. Are you available to play {game_day} at WFCU at 8:50 a.m.? Thanks"
 
 
 def get_top_n_score(df, n):
@@ -1075,7 +1072,7 @@ if st.session_state.active_view == "summary":
         "Days": st.column_config.SelectboxColumn(
             "Days", help="M = Monday, MW = Mon & Wed, W = Wednesday", options=["M", "MW", "W", ""], width="small"
         ),
-        "Phone": st.column_config.TextColumn("Phone", help="Editable phone number (click Save Changes below to sync)"),
+        "Phone": st.column_config.TextColumn("Phone", help="Editable phone number (auto-saves to Google Sheets)"),
         "1st Choice": st.column_config.SelectboxColumn("1st Choice", options=["F", "D", ""], width="small"),
         "2nd Choice": st.column_config.SelectboxColumn("2nd Choice", options=["F", "D", "G", ""], width="small"),
         "Score": st.column_config.NumberColumn("Score", min_value=0.0, max_value=10.0, step=0.5, width="small"),
@@ -1126,51 +1123,63 @@ if st.session_state.active_view == "summary":
         width=0,
     )
 
+    has_table_changes = False
     for col in disp_cols:
+        if not st.session_state.summary_df[col].equals(edited[col]):
+            has_table_changes = True
         st.session_state.summary_df[col] = edited[col]
 
-    if st.button("💾 Save Changes to Google Sheet", type="primary", use_container_width=True):
-        with st.spinner("Saving to Google Sheets..."):
+    if has_table_changes:
+        with st.spinner("Auto-saving to Google Sheets..."):
             ok, msg = save_changes_to_google_sheet(sheet_url.strip(), st.session_state.summary_df, valid_sheets)
         if ok:
             load_google_sheet_data.clear()
-            st.success(f"✅ {msg}")
+            st.session_state["last_auto_sync"] = ("ok", f"✅ Auto-saved ({datetime.now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
         else:
-            st.error(f"❌ {msg}")
+            st.session_state["last_auto_sync"] = ("err", f"❌ Auto-save failed: {msg}")
+
+    sync_state = st.session_state.get("last_auto_sync")
+    if sync_state:
+        if sync_state[0] == "ok":
+            st.caption(sync_state[1])
+        else:
+            st.error(sync_state[1])
+    else:
+        st.caption("🔄 Auto-sync active — any table edit saves directly to Google Sheets.")
 
     st.markdown("**Game Day for SMS Text Invite:**")
     sms_day = render_day_selector_buttons(valid_sheets, "sms_target_day", "sms_day_btn")
 
-    with st.expander("📱 Quick Text / Call Spares", expanded=False):
-        is_spare_mask = st.session_state.summary_df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper() == "S"
-        has_phone_mask = st.session_state.summary_df["Phone"].apply(lambda p: normalize_e164_phone(p) != "")
-        spare_players = st.session_state.summary_df[is_spare_mask & has_phone_mask].reset_index(drop=True)
+    st.markdown("#### 📱 Quick Text / Call Spares")
+    is_spare_mask = st.session_state.summary_df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper() == "S"
+    has_phone_mask = st.session_state.summary_df["Phone"].apply(lambda p: normalize_e164_phone(p) != "")
+    spare_players = st.session_state.summary_df[is_spare_mask & has_phone_mask].reset_index(drop=True)
 
-        if not spare_players.empty:
-            st.caption(f"Tap 💬 Text (pre-fills {sms_day} invite) or 📞 Call for any Spare:")
-            rows_html = ['<div class="spare-list-wrap">']
-            for _, pr in spare_players.iterrows():
-                nm = str(pr["Full Name"]).strip()
-                disp_p = format_phone_display(pr["Phone"])
-                invite_msg = build_invite_sms_text(get_first_name(nm), sms_day)
-                sms_href = format_sms_link(pr["Phone"], invite_msg)
-                tel_href = format_tel_link(pr["Phone"])
-                rows_html.append(
-                    f'<div class="spare-row-card">'
-                    f'<div class="spare-row-info">'
-                    f'<div class="spare-row-name">{nm}</div>'
-                    f'<div class="spare-row-phone">{disp_p}</div>'
-                    f'</div>'
-                    f'<div class="spare-row-actions">'
-                    f'<a class="spare-action-btn spare-btn-text" href="{sms_href}">💬 Text</a>'
-                    f'<a class="spare-action-btn spare-btn-call" href="{tel_href}">📞 Call</a>'
-                    f'</div>'
-                    f'</div>'
-                )
-            rows_html.append("</div>")
-            st.markdown("".join(rows_html), unsafe_allow_html=True)
-        else:
-            st.info("No Spares with phone numbers found.")
+    if not spare_players.empty:
+        st.caption(f"Tap 💬 Text (pre-fills {sms_day} invite) or 📞 Call for any Spare:")
+        rows_html = ['<div class="spare-list-wrap">']
+        for _, pr in spare_players.iterrows():
+            nm = str(pr["Full Name"]).strip()
+            disp_p = format_phone_display(pr["Phone"])
+            invite_msg = build_invite_sms_text(get_first_name(nm), sms_day)
+            sms_href = format_sms_link(pr["Phone"], invite_msg)
+            tel_href = format_tel_link(pr["Phone"])
+            rows_html.append(
+                f'<div class="spare-row-card">'
+                f'<div class="spare-row-info">'
+                f'<div class="spare-row-name">{nm}</div>'
+                f'<div class="spare-row-phone">{disp_p}</div>'
+                f'</div>'
+                f'<div class="spare-row-actions">'
+                f'<a class="spare-action-btn spare-btn-text" href="{sms_href}">💬 Text</a>'
+                f'<a class="spare-action-btn spare-btn-call" href="{tel_href}">📞 Call</a>'
+                f'</div>'
+                f'</div>'
+            )
+        rows_html.append("</div>")
+        st.markdown("".join(rows_html), unsafe_allow_html=True)
+    else:
+        st.info("No Spares with phone numbers found.")
 
 else:
     st.markdown("**Select Game Day to Generate Lineups:**")
