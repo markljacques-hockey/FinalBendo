@@ -1147,10 +1147,15 @@ if st.session_state.active_view == "summary":
     else:
         st.caption("🔄 Auto-sync active — any table edit saves directly to Google Sheets.")
 
-    st.markdown("**Game Day for SMS Text Invite:**")
+    sms_day = st.session_state.get("sms_target_day", valid_sheets[0])
+    if sms_day not in valid_sheets:
+        sms_day = valid_sheets[0]
+        st.session_state["sms_target_day"] = sms_day
+
+    st.subheader("Spares")
+    st.markdown("#### 📱 Quick Text / Call Spares")
     sms_day = render_day_selector_buttons(valid_sheets, "sms_target_day", "sms_day_btn")
 
-    st.markdown("#### 📱 Quick Text / Call Spares")
     is_spare_mask = st.session_state.summary_df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper() == "S"
     has_phone_mask = st.session_state.summary_df["Phone"].apply(lambda p: normalize_e164_phone(p) != "")
     spare_players = st.session_state.summary_df[is_spare_mask & has_phone_mask].reset_index(drop=True)
