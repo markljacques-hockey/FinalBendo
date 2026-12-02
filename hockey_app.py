@@ -7,7 +7,16 @@ import io
 import re
 import json
 import random
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+try:
+    from zoneinfo import ZoneInfo
+    LOCAL_TZ = ZoneInfo("America/Toronto")
+except Exception:
+    LOCAL_TZ = timezone(timedelta(hours=-5))
+
+
+def local_now():
+    return datetime.now(LOCAL_TZ).replace(tzinfo=None)
 
 try:
     import gspread
@@ -296,6 +305,11 @@ st.markdown(
     }
     .team-card-red { border-top: 3px solid #ef4444; }
     .team-card-white { border-top: 3px solid #e2e8f0; }
+    .team-card-prev {
+        border: 1px dashed rgba(148, 163, 184, 0.45);
+        background-color: transparent;
+        opacity: 0.88;
+    }
     .team-card-title {
         font-size: 1.00rem;
         font-weight: 800;
@@ -735,7 +749,7 @@ def save_locked_lineup_to_sheet(sheet_url, day_name, payload_dict):
             ws = spreadsheet.add_worksheet(title=APPSTATE_TAB, rows=20, cols=4)
             ws.update("A1:C1", [["Day", "StateJSON", "UpdatedAt"]], value_input_option="RAW")
         rows = ws.get_all_values()
-        now_str = datetime.now().strftime("%Y-%m-%d %I:%M:%S %p")
+        now_str = local_now().strftime("%Y-%m-%d %I:%M:%S %p")
         payload_to_save = dict(payload_dict)
         payload_to_save["updated_at"] = now_str
         json_blob = json.dumps(payload_to_save, separators=(",", ":"))
@@ -1140,7 +1154,7 @@ def format_team_list(df, team_name):
 def get_birthday_message(players_df, bday_col="B-day"):
     if not bday_col or bday_col not in players_df.columns:
         return ""
-    today = datetime.now()
+    today = local_now()
     s_wk = (today + timedelta(days=1) if today.weekday() == 6 else today - timedelta(days=today.weekday())).replace(
         hour=0, minute=0, second=0, microsecond=0
     )
@@ -1172,7 +1186,7 @@ def get_birthday_message(players_df, bday_col="B-day"):
 
 def build_compact_team_card_html(
     df, title, card_class, tot_score, def_score, fwd_score, da_n, fa_n,
-    show_top_overall=False, c_cnt=0, fair_score=0.0, top_pos_parts=None,
+    show_top_overall=False, c_cnt=0, fair_score=0.0, top_pos_parts=None, highlight_spares=True,
 ):
     meta_lines = [f"<strong>Total:</strong> {tot_score:.1f} &bull; <strong>D:</strong> {def_score:.1f} | <strong>F:</strong> {fwd_score:.1f}"]
     if show_top_overall:
@@ -1183,7 +1197,7 @@ def build_compact_team_card_html(
 
     rows_html = []
     for _, r in df.iterrows():
-        tr_cls = ' class="spare-row"' if str(r.get("Reg / Spare", "")).strip().upper().startswith("S") else ""
+        tr_cls = ' class="spare-row"' if (highlight_spares and str(r.get("Reg / Spare", "")).strip().upper().startswith("S")) else ""
         nm = str(r.get("Full Name", "")).strip()
         pos = str(r.get("Position", "")).strip()
         rows_html.append(f'<tr{tr_cls}><td>{nm}</td><td class="pos-col">{pos}</td></tr>')
@@ -1402,7 +1416,7 @@ if st.session_state.active_view == "summary":
             ok, msg = save_changes_to_google_sheet(sheet_url.strip(), st.session_state.summary_df, valid_sheets, master_name=master_name)
         if ok:
             load_google_sheet_data.clear()
-            st.session_state["last_auto_sync"] = ("ok", f"✅ Auto-saved ({datetime.now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
+            st.session_state["last_auto_sync"] = ("ok", f"✅ Auto-saved ({local_now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
         else:
             st.session_state["last_auto_sync"] = ("err", f"❌ Auto-save failed: {msg}")
         st.rerun()
@@ -1421,7 +1435,7 @@ if st.session_state.active_view == "summary":
             ok, msg = save_changes_to_google_sheet(sheet_url.strip(), st.session_state.summary_df, valid_sheets, master_name=master_name)
         if ok:
             load_google_sheet_data.clear()
-            st.session_state["last_auto_sync"] = ("ok", f"✅ Synced ({datetime.now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
+            st.session_state["last_auto_sync"] = ("ok", f"✅ Synced ({local_now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
         else:
             st.session_state["last_auto_sync"] = ("err", f"❌ Sync failed: {msg}")
         st.rerun()
@@ -1856,12 +1870,12 @@ else:
             )
 
             prev_red_html = build_compact_team_card_html(
-                prev_ta, "🔴 Red Team", "team-card-red", prev_ta["Score"].sum(), p_ta_d["Score"].sum(), p_ta_f["Score"].sum(),
-                p_da_n, p_fa_n, show_top_overall=(len(prev_ta) != len(prev_tb)), c_cnt=p_cnt, fair_score=get_top_n_score(prev_ta, p_cnt), top_pos_parts=p_top_pos_a,
+                prev_ta, "Red Team", "team-card-prev", prev_ta["Score"].sum(), p_ta_d["Score"].sum(), p_ta_f["Score"].sum(),
+                p_da_n, p_fa_n, show_top_overall=(len(prev_ta) != len(prev_tb)), c_cnt=p_cnt, fair_score=get_top_n_score(prev_ta, p_cnt), top_pos_parts=p_top_pos_a, highlight_spares=False,
             )
             prev_white_html = build_compact_team_card_html(
-                prev_tb, "⚪ White Team", "team-card-white", prev_tb["Score"].sum(), p_tb_d["Score"].sum(), p_tb_f["Score"].sum(),
-                p_db_n, p_fb_n, show_top_overall=(len(prev_ta) != len(prev_tb)), c_cnt=p_cnt, fair_score=get_top_n_score(prev_tb, p_cnt), top_pos_parts=p_top_pos_b,
+                prev_tb, "White Team", "team-card-prev", prev_tb["Score"].sum(), p_tb_d["Score"].sum(), p_tb_f["Score"].sum(),
+                p_db_n, p_fb_n, show_top_overall=(len(prev_ta) != len(prev_tb)), c_cnt=p_cnt, fair_score=get_top_n_score(prev_tb, p_cnt), top_pos_parts=p_top_pos_b, highlight_spares=False,
             )
             st.markdown(f'<div class="rosters-grid">{prev_red_html}{prev_white_html}</div>', unsafe_allow_html=True)
 
