@@ -344,6 +344,9 @@ st.markdown(
         background-color: #EFEFEF !important;
         color: #222222 !important;
     }
+    .st-key-attendance_editor {
+        margin-top: 34px !important;
+    }
     .st-key-attendance_editor [data-testid="stDataFrameResizable"] canvas {
         touch-action: pan-x pan-y;
     }
@@ -1295,6 +1298,7 @@ if st.session_state.active_view == "summary":
     st.markdown(cards_html, unsafe_allow_html=True)
 
     disp_cols = ["Full Name", "Reg / Spare", "Days"] + valid_sheets + ["Phone", "1st Choice", "2nd Choice", "Score", "Notes"]
+    default_visible_cols = [c for c in disp_cols if c != "Score"]
     cfg = {
         "Full Name": st.column_config.TextColumn("Player Name", disabled=True, pinned=True, width=185),
         "Reg / Spare": st.column_config.TextColumn(
@@ -1318,7 +1322,7 @@ if st.session_state.active_view == "summary":
     edited = st.data_editor(
         style_spare_rows(st.session_state.summary_df, disp_cols),
         column_config=cfg,
-        column_order=disp_cols,
+        column_order=default_visible_cols,
         hide_index=True,
         use_container_width=True,
         height=h_sum,
@@ -1368,6 +1372,8 @@ if st.session_state.active_view == "summary":
 
     has_table_changes = False
     for col in disp_cols:
+        if col not in edited.columns:
+            continue
         if _norm_series(st.session_state.summary_df[col], col) != _norm_series(edited[col], col):
             has_table_changes = True
         st.session_state.summary_df[col] = edited[col]
