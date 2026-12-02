@@ -16,7 +16,20 @@ except Exception:
 
 
 def local_now():
-    return datetime.now(LOCAL_TZ).replace(tzinfo=None)
+    return datetime.now(timezone.utc).astimezone(LOCAL_TZ).replace(tzinfo=None)
+
+
+def format_display_timestamp(raw_ts, is_already_local=True):
+    s = str(raw_ts).strip()
+    if not s:
+        return ""
+    if is_already_local:
+        return s
+    try:
+        dt_utc = datetime.strptime(s, "%Y-%m-%d %I:%M:%S %p").replace(tzinfo=timezone.utc)
+        return dt_utc.astimezone(LOCAL_TZ).strftime("%Y-%m-%d %I:%M:%S %p")
+    except Exception:
+        return s
 
 try:
     import gspread
@@ -442,7 +455,7 @@ st.markdown(
 
 # PASTE YOUR GOOGLE SHEET URL BETWEEN THE QUOTES BELOW:
 DEFAULT_GOOGLE_SHEET_URL = (
-    "https://docs.google.com/spreadsheets/d/1zUnLUXHHjZpkA-g_3a3gxIn8I0N0ujuvSe3N3BpdPb8/edit?usp=sharing"
+    "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID_HERE/edit"
 )
 
 if "shuffle_seed" not in st.session_state:
@@ -724,8 +737,11 @@ def load_locked_lineups_from_sheet(sheet_url):
             if len(r) >= 2 and r[0].strip() and r[1].strip():
                 try:
                     obj = json.loads(r[1])
-                    if isinstance(obj, dict) and len(r) >= 3 and r[2].strip() and not obj.get("updated_at"):
-                        obj["updated_at"] = r[2].strip()
+                    if isinstance(obj, dict):
+                        raw_t = str(obj.get("updated_at") or (r[2] if len(r) >= 3 else "")).strip()
+                        if raw_t:
+                            obj["updated_at"] = format_display_timestamp(raw_t, is_already_local=bool(obj.get("tz_local")))
+                            obj["tz_local"] = True
                     locked[r[0].strip()] = obj
                 except Exception:
                     continue
@@ -752,6 +768,7 @@ def save_locked_lineup_to_sheet(sheet_url, day_name, payload_dict):
         now_str = local_now().strftime("%Y-%m-%d %I:%M:%S %p")
         payload_to_save = dict(payload_dict)
         payload_to_save["updated_at"] = now_str
+        payload_to_save["tz_local"] = True
         json_blob = json.dumps(payload_to_save, separators=(",", ":"))
         target_row = None
         for idx, r in enumerate(rows[1:], start=2):
@@ -1779,6 +1796,7 @@ else:
         ok_lock, lock_info = save_locked_lineup_to_sheet(sheet_url.strip(), sel_day, saved_state)
         if ok_lock:
             saved_state["updated_at"] = lock_info
+            saved_state["tz_local"] = True
             load_google_sheet_data.clear()
             st.session_state["locked_lineup_status"] = f"🔒 Lineup locked & synced ({lock_info})"
         else:
