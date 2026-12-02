@@ -281,7 +281,7 @@ st.markdown(
         display: flex;
         flex-direction: row;
         flex-wrap: nowrap;
-        gap: 6px;
+        gap: 4px;
         width: 100%;
         margin: 4px 0 8px 0;
         align-items: stretch;
@@ -290,21 +290,21 @@ st.markdown(
         flex: 1 1 0;
         min-width: 0;
         border-radius: 10px;
-        padding: 6px 6px 5px 6px;
+        padding: 5px 4px 4px 4px;
         border: 1px solid rgba(148, 163, 184, 0.35);
         background-color: rgba(15, 23, 42, 0.35);
     }
     .team-card-red { border-top: 3px solid #ef4444; }
     .team-card-white { border-top: 3px solid #e2e8f0; }
     .team-card-title {
-        font-size: 1.02rem;
+        font-size: 1.00rem;
         font-weight: 800;
         line-height: 1.15;
         margin: 0 0 3px 0;
     }
     .team-card-meta {
-        font-size: 0.72rem;
-        line-height: 1.22;
+        font-size: 0.70rem;
+        line-height: 1.20;
         margin-bottom: 4px;
         opacity: 0.95;
     }
@@ -314,31 +314,31 @@ st.markdown(
         table-layout: fixed;
     }
     .roster-table th {
-        font-size: 0.68rem;
+        font-size: 0.66rem;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.02em;
         opacity: 0.75;
-        padding: 2px 4px;
+        padding: 2px 2px;
         border-bottom: 1px solid rgba(148, 163, 184, 0.35);
         text-align: left;
     }
     .roster-table th.pos-col,
     .roster-table td.pos-col {
-        width: 24px;
+        width: 20px;
         text-align: center;
-        padding-left: 2px;
-        padding-right: 2px;
+        padding-left: 1px;
+        padding-right: 1px;
     }
     .roster-table td {
-        font-size: 0.78rem;
+        font-size: clamp(0.69rem, 2.95vw, 0.80rem);
         font-weight: 600;
-        line-height: 1.12;
-        padding: 2.5px 4px;
+        line-height: 1.14;
+        padding: 2.5px 2px;
         border-bottom: 1px solid rgba(148, 163, 184, 0.16);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        white-space: normal;
+        word-break: normal;
+        overflow-wrap: break-word;
     }
     .roster-table tr.spare-row td {
         background-color: #EFEFEF !important;
@@ -1296,7 +1296,7 @@ if st.session_state.active_view == "summary":
 
     disp_cols = ["Full Name", "Reg / Spare", "Days"] + valid_sheets + ["Phone", "1st Choice", "2nd Choice", "Score", "Notes"]
     cfg = {
-        "Full Name": st.column_config.TextColumn("Player Name", disabled=True, pinned=True),
+        "Full Name": st.column_config.TextColumn("Player Name", disabled=True, pinned=True, width=185),
         "Reg / Spare": st.column_config.TextColumn(
             "Reg / Spare",
             help="e.g. R, S, IR, S - IR (any IR entry sorts to the bottom alphabetically)",
