@@ -709,7 +709,10 @@ def load_locked_lineups_from_sheet(sheet_url):
         for r in rows[1:]:
             if len(r) >= 2 and r[0].strip() and r[1].strip():
                 try:
-                    locked[r[0].strip()] = json.loads(r[1])
+                    obj = json.loads(r[1])
+                    if isinstance(obj, dict) and len(r) >= 3 and r[2].strip() and not obj.get("updated_at"):
+                        obj["updated_at"] = r[2].strip()
+                    locked[r[0].strip()] = obj
                 except Exception:
                     continue
         return locked, None
@@ -733,7 +736,9 @@ def save_locked_lineup_to_sheet(sheet_url, day_name, payload_dict):
             ws.update("A1:C1", [["Day", "StateJSON", "UpdatedAt"]], value_input_option="RAW")
         rows = ws.get_all_values()
         now_str = datetime.now().strftime("%Y-%m-%d %I:%M:%S %p")
-        json_blob = json.dumps(payload_dict, separators=(",", ":"))
+        payload_to_save = dict(payload_dict)
+        payload_to_save["updated_at"] = now_str
+        json_blob = json.dumps(payload_to_save, separators=(",", ":"))
         target_row = None
         for idx, r in enumerate(rows[1:], start=2):
             if r and r[0].strip() == day_name:
@@ -1498,6 +1503,37 @@ else:
 
     current_avail_keys = sorted(avail["Key"].tolist())
 
+    def _get_previous_game_reference(target_day, locks_map):
+        # Cross-day "last game to next game" lookup:
+        # Check the other game day(s) first (e.g., Wednesday -> Monday, Monday -> Wednesday)
+        other_days = [d for d in valid_sheets if d != target_day and isinstance(locks_map.get(d), dict)]
+        if other_days:
+            def _ts_val(d_name):
+                raw_ts = str(locks_map[d_name].get("updated_at", "")).strip()
+                try:
+                    return datetime.strptime(raw_ts, "%Y-%m-%d %I:%M:%S %p")
+                except Exception:
+                    return datetime.min
+            best_other = max(other_days, key=_ts_val)
+            st_obj = locks_map[best_other]
+            if st_obj.get("ta") or st_obj.get("tb"):
+                return best_other, st_obj
+        # Fallback: if only one game day exists in the sheet, use its archived prior lineup
+        cur_obj = locks_map.get(target_day)
+        if isinstance(cur_obj, dict) and isinstance(cur_obj.get("prev_archive"), dict):
+            arch = cur_obj["prev_archive"]
+            if arch.get("ta") or arch.get("tb"):
+                return f"Prior {target_day}", arch
+        return None, None
+
+    prev_game_day, prev_game_state = _get_previous_game_reference(sel_day, st.session_state.locked_lineups_map)
+    prev_f_keys = set()
+    if prev_game_state:
+        for team_key in ("ta", "tb"):
+            for r in prev_game_state.get(team_key, []):
+                if str(r.get("Position", "")).strip().upper() == "F":
+                    prev_f_keys.add(clean_name_key(r.get("Full Name", "")))
+
     def _compute_fresh_lineup(use_seed):
         total_cnt = len(avail)
         TARGET_D, MIN_D_TOTAL, MIN_F_TOTAL = 8, 6, 12
@@ -1516,18 +1552,100 @@ else:
         moved_f_to_d = False
         info_msgs = []
 
-        def sort_2nd_choice_cands(df_cands, protect_gary=False):
+        def sort_2nd_choice_cands(df_cands, protect_gary=False, avoid_prev_f=False):
             c = df_cands.copy()
             if c.empty:
                 return c
             if use_seed > 0:
                 c = c.sample(frac=1, random_state=use_seed)
+            sort_cols = []
+            asc_flags = []
+            temp_cols = []
             if protect_gary:
                 c["Is_Gary"] = c["Full Name"].apply(clean_name_key) == clean_name_key("Gary Fera")
-                sort_cols = ["Is_Gary", "Status_Rank"] if use_seed > 0 else ["Is_Gary", "Status_Rank", "Score"]
-                asc_flags = [True, True] if use_seed > 0 else [True, True, False]
-                return c.sort_values(by=sort_cols, ascending=asc_flags, kind="mergesort").drop(columns=["Is_Gary"])
-            return c.sort_values(by=["Status_Rank"], ascending=[True], kind="mergesort") if use_seed > 0 else c
+                sort_cols.append("Is_Gary")
+                asc_flags.append(True)
+                temp_cols.append("Is_Gary")
+            if avoid_prev_f and prev_f_keys:
+                c["Played_F_Last"] = c["Full Name"].apply(lambda n: clean_name_key(n) in prev_f_keys)
+                sort_cols.append("Played_F_Last")
+                asc_flags.append(True)
+                temp_cols.append("Played_F_Last")
+            sort_cols.append("Status_Rank")
+            asc_flags.append(True)
+            if use_seed == 0 and protect_gary:
+                sort_cols.append("Score")
+                asc_flags.append(False)
+            out_c = c.sort_values(by=sort_cols, ascending=asc_flags, kind="mergesort")
+            return out_c.drop(columns=temp_cols) if temp_cols else out_c
+
+        def _pick_d_to_f(pool_d_df, count_needed):
+            if count_needed <= 0 or pool_d_df.empty:
+                return pool_d_df.iloc[0:0]
+
+            from itertools import combinations
+            import math
+
+            # Build ordered candidate pool: 2nd Choice == "F" first, then remaining D's (Spares before Regulars)
+            c_2nd = pool_d_df[pool_d_df["2nd Choice"] == "F"].sort_values(
+                by=["Status_Rank", "Sort_First"], ascending=[True, True], kind="mergesort"
+            )
+            rem_pool = pool_d_df.drop(c_2nd.index).sort_values(
+                by=["Status_Rank", "Sort_First"], ascending=[False, True], kind="mergesort"
+            )
+            ordered_all = pd.concat([c_2nd, rem_pool])
+
+            if not prev_f_keys:
+                if use_seed == 0 or len(ordered_all) <= count_needed:
+                    return ordered_all.head(count_needed)
+                all_combos = list(combinations(list(ordered_all.index), count_needed))
+                chosen_idx = list(all_combos[use_seed % len(all_combos)])
+                return ordered_all.loc[chosen_idx]
+
+            is_prev_f_mask = ordered_all["Full Name"].apply(lambda n: clean_name_key(n) in prev_f_keys)
+            fresh_df = ordered_all[~is_prev_f_mask]
+            prev_f_df = ordered_all[is_prev_f_mask]
+
+            # Number of unique combinations using ONLY D's who did NOT play F last game
+            n_fresh = len(fresh_df)
+            fresh_cycles = math.comb(n_fresh, count_needed) if n_fresh >= count_needed else 0
+
+            # Phase 1: While within `fresh_cycles`, cycle strictly through D's who did NOT play F last game
+            if fresh_cycles > 0 and use_seed < fresh_cycles:
+                fresh_combos = list(combinations(list(fresh_df.index), count_needed))
+                chosen_idx = list(fresh_combos[use_seed])
+                return fresh_df.loc[chosen_idx]
+
+            # Phase 2: Once all combinations of D's who did NOT play F last game have been cycled through
+            # (or if fewer fresh D's exist than spots needed), bring last game's F-players back into the cycle!
+            if n_fresh < count_needed:
+                need_from_prev = count_needed - n_fresh
+                if use_seed == 0 or len(prev_f_df) <= need_from_prev:
+                    return pd.concat([fresh_df, prev_f_df.head(need_from_prev)])
+                prev_combos = list(combinations(list(prev_f_df.index), need_from_prev))
+                chosen_prev_idx = list(prev_combos[use_seed % len(prev_combos)])
+                return pd.concat([fresh_df, prev_f_df.loc[chosen_prev_idx]])
+
+            # Full rotation cycle across ALL eligible D's (including those who played F last game)
+            full_combos = list(combinations(list(ordered_all.index), count_needed))
+            # Offset past `fresh_cycles` so the very first post-exhaustion tap picks a combo WITH a previous-F player
+            post_combos = [
+                c for c in full_combos
+                if any(idx in set(prev_f_df.index) for idx in c)
+            ] or full_combos
+            cycle_pool = full_combos if (use_seed - fresh_cycles) >= len(post_combos) else post_combos
+            chosen_idx = list(cycle_pool[(use_seed - fresh_cycles) % len(cycle_pool)])
+            return ordered_all.loc[chosen_idx]
+
+        def _format_d_to_f_names(conv_df):
+            labels = []
+            for _, r in conv_df.iterrows():
+                nm = str(r["Full Name"]).strip()
+                if prev_f_keys and clean_name_key(nm) in prev_f_keys:
+                    labels.append(f"{nm} *(played F last game)*")
+                else:
+                    labels.append(nm)
+            return ", ".join(labels)
 
         if len(pool_d) < TARGET_D:
             if len(pool_d) < MIN_D_TOTAL:
@@ -1548,27 +1666,25 @@ else:
         if not moved_f_to_d:
             if len(pool_d) > TARGET_D:
                 excess = len(pool_d) - TARGET_D
-                c_2nd = sort_2nd_choice_cands(pool_d[pool_d["2nd Choice"] == "F"])
-                conv = c_2nd.head(excess) if len(c_2nd) >= excess else pd.concat([c_2nd, pool_d.drop(c_2nd.index).tail(excess - len(c_2nd))])
+                conv = _pick_d_to_f(pool_d, excess)
                 pool_f = pd.concat([pool_f, conv])
                 pool_d = pool_d.drop(conv.index)
-                info_msgs.append(f"Balanced Defense (capped at 4 per team): Moved {len(conv)} D -> F: **{', '.join(conv['Full Name'])}**")
+                info_msgs.append(f"Balanced Defense (capped at 4 per team): Moved {len(conv)} D -> F: **{_format_d_to_f_names(conv)}**")
 
             elif len(pool_d) % 2 == 1 and len(pool_d) > 4:
-                c_2nd = sort_2nd_choice_cands(pool_d[pool_d["2nd Choice"] == "F"])
-                conv = c_2nd.head(1) if not c_2nd.empty else pool_d.tail(1)
+                conv = _pick_d_to_f(pool_d, 1)
                 pool_f = pd.concat([pool_f, conv])
                 pool_d = pool_d.drop(conv.index)
-                info_msgs.append(f"Evened Defense ({len(pool_d) // 2} per team): Moved 1 D -> F: **{', '.join(conv['Full Name'])}**")
+                info_msgs.append(f"Evened Defense ({len(pool_d) // 2} per team): Moved 1 D -> F: **{_format_d_to_f_names(conv)}**")
 
             if len(pool_f) < MIN_F_TOTAL and len(pool_d) > MIN_D_TOTAL:
                 want_to_move = min(MIN_F_TOTAL - len(pool_f), len(pool_d) - MIN_D_TOTAL)
-                c_2nd_f = sort_2nd_choice_cands(pool_d[pool_d["2nd Choice"] == "F"])
-                if not c_2nd_f.empty and want_to_move > 0:
-                    conv_f = c_2nd_f.head(want_to_move)
-                    pool_f = pd.concat([pool_f, conv_f])
-                    pool_d = pool_d.drop(conv_f.index)
-                    info_msgs.append(f"Filled Forward Lines (min 3 D per team): Moved {len(conv_f)} D -> F: **{', '.join(conv_f['Full Name'])}**")
+                if want_to_move > 0:
+                    conv_f = _pick_d_to_f(pool_d, want_to_move)
+                    if not conv_f.empty:
+                        pool_f = pd.concat([pool_f, conv_f])
+                        pool_d = pool_d.drop(conv_f.index)
+                        info_msgs.append(f"Filled Forward Lines (min 3 D per team): Moved {len(conv_f)} D -> F: **{_format_d_to_f_names(conv_f)}**")
 
         d_each_str = f"{len(pool_d) // 2} per team" if len(pool_d) % 2 == 0 else f"{(len(pool_d) + 1) // 2} / {len(pool_d) // 2} per team"
         f_each_str = f"{len(pool_f) // 2} per team" if len(pool_f) % 2 == 0 else f"{(len(pool_f) + 1) // 2} / {len(pool_f) // 2} per team"
@@ -1623,6 +1739,17 @@ else:
         return False
 
     if saved_state is None or action_shuffle or action_regen or _violates_mandatory_split(saved_state):
+        prior_same_day_snapshot = None
+        if isinstance(saved_state, dict):
+            if action_regen and (saved_state.get("ta") or saved_state.get("tb")):
+                prior_same_day_snapshot = {
+                    "ta": saved_state.get("ta", []),
+                    "tb": saved_state.get("tb", []),
+                    "updated_at": saved_state.get("updated_at", ""),
+                }
+            elif isinstance(saved_state.get("prev_archive"), dict):
+                prior_same_day_snapshot = saved_state["prev_archive"]
+
         if action_shuffle:
             next_seed = (int(saved_state.get("seed", 0)) + 1) if saved_state else (st.session_state.shuffle_seed + 1)
         elif action_regen:
@@ -1632,9 +1759,12 @@ else:
 
         st.session_state.shuffle_seed = next_seed
         saved_state = _compute_fresh_lineup(next_seed)
+        if prior_same_day_snapshot:
+            saved_state["prev_archive"] = prior_same_day_snapshot
         st.session_state.locked_lineups_map[sel_day] = saved_state
         ok_lock, lock_info = save_locked_lineup_to_sheet(sheet_url.strip(), sel_day, saved_state)
         if ok_lock:
+            saved_state["updated_at"] = lock_info
             load_google_sheet_data.clear()
             st.session_state["locked_lineup_status"] = f"🔒 Lineup locked & synced ({lock_info})"
         else:
@@ -1676,6 +1806,23 @@ else:
     detail_lines = []
     if saved_state.get("strategy_msg"):
         detail_lines.append(saved_state["strategy_msg"])
+    if prev_game_day:
+        d_played_f_prev = [
+            str(r["Full Name"]).strip()
+            for _, r in avail[avail["1st Choice"] == "D"].iterrows()
+            if clean_name_key(r["Full Name"]) in prev_f_keys
+        ]
+        if d_played_f_prev:
+            cur_seed_val = int(saved_state.get("seed", 0))
+            if cur_seed_val > 0:
+                detail_lines.append(
+                    f"• 🛡️ Last Game ({prev_game_day}) D→F Rotation Active (Shuffle #{cur_seed_val}): "
+                    f"Prioritizes fresh D's first, then brings **{', '.join(d_played_f_prev)}** back into the cycle once exhausted."
+                )
+            else:
+                detail_lines.append(f"• 🛡️ Last Game ({prev_game_day}) D→F Rotation Protected: **{', '.join(d_played_f_prev)}**")
+        else:
+            detail_lines.append(f"• 🛡️ Last Game ({prev_game_day}) Reference Active: No current D's played Forward last game.")
     for m in saved_state.get("info_msgs", []):
         detail_lines.append(f"• {m}")
     for r in rival_logs:
@@ -1684,6 +1831,18 @@ else:
     if detail_lines:
         with st.expander("📋 Lineup Strategy & Balancing Details", expanded=False):
             st.markdown("<br>".join(detail_lines), unsafe_allow_html=True)
+
+    if prev_game_state and prev_game_day:
+        prev_ta = pd.DataFrame(prev_game_state.get("ta", []), columns=keep_cols)
+        prev_tb = pd.DataFrame(prev_game_state.get("tb", []), columns=keep_cols)
+        prev_ts = str(prev_game_state.get("updated_at", "")).strip()
+        exp_label = f"📜 Previous Game Lineup ({prev_game_day})" + (f" — {prev_ts}" if prev_ts else "")
+        with st.expander(exp_label, expanded=False):
+            prev_text = (
+                f"{format_team_list(prev_tb, 'WHITE TEAM')}\n"
+                f"{format_team_list(prev_ta, 'RED TEAM')}"
+            ).strip()
+            st.text(prev_text)
 
     c_cnt = min(len(ta), len(tb))
     ta_d, ta_f = ta[ta["Position"] == "D"], ta[ta["Position"] == "F"]
