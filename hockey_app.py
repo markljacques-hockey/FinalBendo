@@ -1721,8 +1721,8 @@ else:
         body = (
             f"{bday_msg}Hello everyone,\n\n"
             f"Below are the current rosters (subject to change) for the upcoming game.\n\n"
-            f"{format_team_list(ta, 'RED TEAM')}\n"
             f"{format_team_list(tb, 'WHITE TEAM')}\n"
+            f"{format_team_list(ta, 'RED TEAM')}\n"
             f"Keep your sticks on the ice!"
         )
         st.text_area("Email Draft", value=body, height=300)
