@@ -1835,14 +1835,35 @@ else:
     if prev_game_state and prev_game_day:
         prev_ta = pd.DataFrame(prev_game_state.get("ta", []), columns=keep_cols)
         prev_tb = pd.DataFrame(prev_game_state.get("tb", []), columns=keep_cols)
+        if not prev_ta.empty:
+            prev_ta["Score"] = pd.to_numeric(prev_ta["Score"], errors="coerce").fillna(0.0)
+        if not prev_tb.empty:
+            prev_tb["Score"] = pd.to_numeric(prev_tb["Score"], errors="coerce").fillna(0.0)
         prev_ts = str(prev_game_state.get("updated_at", "")).strip()
         exp_label = f"📜 Previous Game Lineup ({prev_game_day})" + (f" — {prev_ts}" if prev_ts else "")
         with st.expander(exp_label, expanded=False):
-            prev_text = (
-                f"{format_team_list(prev_tb, 'WHITE TEAM')}\n"
-                f"{format_team_list(prev_ta, 'RED TEAM')}"
-            ).strip()
-            st.text(prev_text)
+            p_cnt = min(len(prev_ta), len(prev_tb))
+            p_ta_d, p_ta_f = prev_ta[prev_ta["Position"] == "D"], prev_ta[prev_ta["Position"] == "F"]
+            p_tb_d, p_tb_f = prev_tb[prev_tb["Position"] == "D"], prev_tb[prev_tb["Position"] == "F"]
+            p_da_n, p_fa_n, p_db_n, p_fb_n = len(p_ta_d), len(p_ta_f), len(p_tb_d), len(p_tb_f)
+            p_min_d, p_min_f = min(p_da_n, p_db_n), min(p_fa_n, p_fb_n)
+
+            p_top_pos_a = ([] if p_da_n == p_db_n else [f"<strong>Top {p_min_d} D:</strong> {get_top_n_score(p_ta_d, p_min_d):.1f}"]) + (
+                [] if p_fa_n == p_fb_n else [f"<strong>Top {p_min_f} F:</strong> {get_top_n_score(p_ta_f, p_min_f):.1f}"]
+            )
+            p_top_pos_b = ([] if p_da_n == p_db_n else [f"<strong>Top {p_min_d} D:</strong> {get_top_n_score(p_tb_d, p_min_d):.1f}"]) + (
+                [] if p_fa_n == p_fb_n else [f"<strong>Top {p_min_f} F:</strong> {get_top_n_score(p_tb_f, p_min_f):.1f}"]
+            )
+
+            prev_red_html = build_compact_team_card_html(
+                prev_ta, "🔴 Red Team", "team-card-red", prev_ta["Score"].sum(), p_ta_d["Score"].sum(), p_ta_f["Score"].sum(),
+                p_da_n, p_fa_n, show_top_overall=(len(prev_ta) != len(prev_tb)), c_cnt=p_cnt, fair_score=get_top_n_score(prev_ta, p_cnt), top_pos_parts=p_top_pos_a,
+            )
+            prev_white_html = build_compact_team_card_html(
+                prev_tb, "⚪ White Team", "team-card-white", prev_tb["Score"].sum(), p_tb_d["Score"].sum(), p_tb_f["Score"].sum(),
+                p_db_n, p_fb_n, show_top_overall=(len(prev_ta) != len(prev_tb)), c_cnt=p_cnt, fair_score=get_top_n_score(prev_tb, p_cnt), top_pos_parts=p_top_pos_b,
+            )
+            st.markdown(f'<div class="rosters-grid">{prev_red_html}{prev_white_html}</div>', unsafe_allow_html=True)
 
     c_cnt = min(len(ta), len(tb))
     ta_d, ta_f = ta[ta["Position"] == "D"], ta[ta["Position"] == "F"]
