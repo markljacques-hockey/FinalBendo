@@ -455,7 +455,7 @@ st.markdown(
 
 # PASTE YOUR GOOGLE SHEET URL BETWEEN THE QUOTES BELOW:
 DEFAULT_GOOGLE_SHEET_URL = (
-    "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID_HERE/edit"
+    "https://docs.google.com/spreadsheets/d/1zUnLUXHHjZpkA-g_3a3gxIn8I0N0ujuvSe3N3BpdPb8/edit?usp=sharing"
 )
 
 if "shuffle_seed" not in st.session_state:
