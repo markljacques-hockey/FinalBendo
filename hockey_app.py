@@ -1318,7 +1318,7 @@ if st.session_state.active_view == "summary":
     for day in valid_sheets:
         cfg[day] = st.column_config.CheckboxColumn(day, default=False, width="small")
 
-    h_sum = (len(st.session_state.summary_df) + 1) * 35 + 3
+    h_sum = min((len(st.session_state.summary_df) + 1) * 35 + 3, 560)
     edited = st.data_editor(
         style_spare_rows(st.session_state.summary_df, disp_cols),
         column_config=cfg,
