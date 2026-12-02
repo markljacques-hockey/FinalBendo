@@ -934,14 +934,24 @@ def build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=0):
     TARGET_D, MAX_P = 8, 30
     rng = random.Random(seed)
 
+    def _name_matches(candidate_full, target_full):
+        ck = clean_name_key(candidate_full)
+        tk = clean_name_key(target_full)
+        if not ck or not tk:
+            return False
+        if ck == tk:
+            return True
+        c_parts = [p for p in re.split(r"[^a-z0-9]+", str(candidate_full).lower()) if p]
+        t_parts = [p for p in re.split(r"[^a-z0-9]+", str(target_full).lower()) if p]
+        return len(c_parts) >= 2 and len(t_parts) >= 2 and c_parts[0] == t_parts[0] and c_parts[-1] == t_parts[-1]
+
     def extract(nm, pd_p, pf_p):
-        k = clean_name_key(nm)
-        md = pd_p[pd_p["Full Name"].apply(clean_name_key) == k]
+        md = pd_p[pd_p["Full Name"].apply(lambda x: _name_matches(x, nm))]
         if not md.empty:
             r = md.iloc[0].copy()
             r["Assigned_Pos"] = "D"
             return r, pd_p.drop(md.index), pf_p
-        mf = pf_p[pf_p["Full Name"].apply(clean_name_key) == k]
+        mf = pf_p[pf_p["Full Name"].apply(lambda x: _name_matches(x, nm))]
         if not mf.empty:
             r = mf.iloc[0].copy()
             r["Assigned_Pos"] = "F"
@@ -955,28 +965,42 @@ def build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=0):
             return pd.concat([pd_p, obj.to_frame().T]), pf_p
         return pd_p, pd.concat([pf_p, obj.to_frame().T])
 
-    o1, pd_w, pf_w = extract("Mark Hicks", pd_w, pf_w)
-    o2, pd_w, pf_w = extract("Gary Fera", pd_w, pf_w)
-    if o1 is not None and o2 is not None:
-        g_obj = o1 if clean_name_key(o1["Full Name"]) == clean_name_key("Gary Fera") else o2
-        if is_wed and g_obj["Assigned_Pos"] == "D" and allow_wed_pair:
+    def separate_pair(name1, name2, wed_def_exception=False):
+        nonlocal pd_w, pf_w
+        o1, pd_w, pf_w = extract(name1, pd_w, pf_w)
+        o2, pd_w, pf_w = extract(name2, pd_w, pf_w)
+        if o1 is not None and o2 is not None:
+            g_obj = o1 if clean_name_key(o1["Full Name"]) == clean_name_key(name2) else o2
+            if wed_def_exception and is_wed and g_obj["Assigned_Pos"] == "D" and allow_wed_pair:
+                pd_w, pf_w = put_back(o1, pd_w, pf_w)
+                pd_w, pf_w = put_back(o2, pd_w, pf_w)
+                logs.append(
+                    f"Wednesday Exception: Allowed {name1} & {name2} (on Defence) into open draft for balance"
+                )
+            else:
+                srt = sorted([o1, o2], key=lambda x: float(x["Score"]), reverse=True)
+                # Balance pre-assigned team totals when placing a second separated pair
+                sum_a = sum(float(p["Score"]) for p in pre_a)
+                sum_b = sum(float(p["Score"]) for p in pre_b)
+                if len(pre_a) == 0 and len(pre_b) == 0:
+                    put_high_b = rng.choice([True, False]) if seed > 0 else False
+                elif abs(sum_a - sum_b) > 0.01:
+                    put_high_b = sum_a > sum_b
+                else:
+                    put_high_b = rng.choice([True, False]) if seed > 0 else (len(pre_a) > len(pre_b))
+                if put_high_b:
+                    pre_b.append(srt[0])
+                    pre_a.append(srt[1])
+                else:
+                    pre_a.append(srt[0])
+                    pre_b.append(srt[1])
+                logs.append(f"Separated {name1} & {name2}")
+        else:
             pd_w, pf_w = put_back(o1, pd_w, pf_w)
             pd_w, pf_w = put_back(o2, pd_w, pf_w)
-            logs.append(
-                "Wednesday Exception: Allowed Mark Hicks & Gary Fera (on Defence) into open draft for balance"
-            )
-        else:
-            srt = sorted([o1, o2], key=lambda x: x["Score"], reverse=True)
-            if rng.choice([True, False]) if seed > 0 else False:
-                pre_b.append(srt[0])
-                pre_a.append(srt[1])
-            else:
-                pre_a.append(srt[0])
-                pre_b.append(srt[1])
-            logs.append("Separated Mark Hicks & Gary Fera")
-    else:
-        pd_w, pf_w = put_back(o1, pd_w, pf_w)
-        pd_w, pf_w = put_back(o2, pd_w, pf_w)
+
+    separate_pair("Mark Hicks", "Gary Fera", wed_def_exception=True)
+    separate_pair("Jamie Devin", "Joe Brannagan", wed_def_exception=False)
 
     for df_pool in (pd_w, pf_w):
         if "Sort_First" not in df_pool.columns:
@@ -1048,8 +1072,39 @@ def build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=0):
 
     cols = ["Full Name", "Position", "Reg / Spare", "Score", "Email", "Phone", "Notes"]
     to_df = lambda lst: pd.DataFrame(lst) if lst else pd.DataFrame(columns=cols)
-    ta = pd.concat([to_df(pre_a), da, fa], ignore_index=True).sort_values(by=["Position", "Full Name"]).reset_index(drop=True)
-    tb = pd.concat([to_df(pre_b), db, fb], ignore_index=True).sort_values(by=["Position", "Full Name"]).reset_index(drop=True)
+    ta = pd.concat([to_df(pre_a), da, fa], ignore_index=True)
+    tb = pd.concat([to_df(pre_b), db, fb], ignore_index=True)
+
+    # Hard failsafe: verify separated pairs are never on the same team
+    def _enforce_apart(df_a, df_b, n1, n2):
+        if df_a.empty or df_b.empty:
+            return df_a, df_b
+        in_a_1 = df_a["Full Name"].apply(lambda x: _name_matches(x, n1))
+        in_a_2 = df_a["Full Name"].apply(lambda x: _name_matches(x, n2))
+        in_b_1 = df_b["Full Name"].apply(lambda x: _name_matches(x, n1))
+        in_b_2 = df_b["Full Name"].apply(lambda x: _name_matches(x, n2))
+        if in_a_1.any() and in_a_2.any():
+            idx2 = df_a[in_a_2].index[0]
+            p2 = df_a.loc[idx2]
+            same_pos_b = df_b[(df_b["Position"] == p2["Position"]) & (~in_b_1)]
+            if not same_pos_b.empty:
+                best_ib = (same_pos_b["Score"].astype(float) - float(p2["Score"])).abs().idxmin()
+                df_a.loc[idx2], df_b.loc[best_ib] = df_b.loc[best_ib].copy(), p2.copy()
+        elif in_b_1.any() and in_b_2.any():
+            idx2 = df_b[in_b_2].index[0]
+            p2 = df_b.loc[idx2]
+            same_pos_a = df_a[(df_a["Position"] == p2["Position"]) & (~in_a_1)]
+            if not same_pos_a.empty:
+                best_ia = (same_pos_a["Score"].astype(float) - float(p2["Score"])).abs().idxmin()
+                df_b.loc[idx2], df_a.loc[best_ia] = df_a.loc[best_ia].copy(), p2.copy()
+        return df_a, df_b
+
+    ta, tb = _enforce_apart(ta, tb, "Jamie Devin", "Joe Brannagan")
+    if not (is_wed and allow_wed_pair):
+        ta, tb = _enforce_apart(ta, tb, "Mark Hicks", "Gary Fera")
+
+    ta = ta.sort_values(by=["Position", "Full Name"]).reset_index(drop=True)
+    tb = tb.sort_values(by=["Position", "Full Name"]).reset_index(drop=True)
     return ta, tb, cuts_d, cuts_f, logs
 
 
@@ -1281,6 +1336,9 @@ if st.session_state.active_view == "summary":
                 if (!wrap || wrap.dataset.sortLocked) return;
                 wrap.dataset.sortLocked = '1';
                 const blockHeader = function(e) {
+                    if (e.target && e.target.closest('[data-testid="stElementToolbar"], button, [role="menu"], [role="menuitem"]')) {
+                        return;
+                    }
                     const rect = wrap.getBoundingClientRect();
                     const y = (e.touches && e.touches[0]) ? e.touches[0].clientY : e.clientY;
                     if (y !== undefined && (y - rect.top) <= 37) {
@@ -1535,7 +1593,28 @@ else:
     action_regen = st.session_state.pop("trigger_regen_day", False)
     saved_state = st.session_state.locked_lineups_map.get(sel_day)
 
-    if saved_state is None or action_shuffle or action_regen:
+    def _violates_mandatory_split(state_obj):
+        if not state_obj:
+            return False
+        for team_key in ("ta", "tb"):
+            names_in_team = [str(r.get("Full Name", "")) for r in state_obj.get(team_key, [])]
+            has_jamie = any(
+                len([p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p]) >= 2
+                and [p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p][0] == "jamie"
+                and [p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p][-1] == "devin"
+                for nm in names_in_team
+            )
+            has_joe = any(
+                len([p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p]) >= 2
+                and [p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p][0] == "joe"
+                and [p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p][-1] == "brannagan"
+                for nm in names_in_team
+            )
+            if has_jamie and has_joe:
+                return True
+        return False
+
+    if saved_state is None or action_shuffle or action_regen or _violates_mandatory_split(saved_state):
         if action_shuffle:
             next_seed = (int(saved_state.get("seed", 0)) + 1) if saved_state else (st.session_state.shuffle_seed + 1)
         elif action_regen:
@@ -1565,11 +1644,6 @@ else:
             st.session_state["trigger_regen_day"] = True
             st.rerun()
 
-    for m in saved_state.get("info_msgs", []):
-        st.info(m)
-    if saved_state.get("strategy_msg"):
-        st.info(saved_state["strategy_msg"])
-
     keep_cols = ["Full Name", "Position", "Reg / Spare", "Score", "Email", "Phone", "Notes"]
     ta = pd.DataFrame(saved_state.get("ta", []), columns=keep_cols)
     tb = pd.DataFrame(saved_state.get("tb", []), columns=keep_cols)
@@ -1591,10 +1665,17 @@ else:
     else:
         st.caption(f"🔒 Locked {sel_day} lineup active — stays identical across reloads & devices until shuffled or updated.")
 
-    if rival_logs:
-        st.divider()
-        for r in rival_logs:
-            st.success(f"⚖️ {r}")
+    detail_lines = []
+    if saved_state.get("strategy_msg"):
+        detail_lines.append(saved_state["strategy_msg"])
+    for m in saved_state.get("info_msgs", []):
+        detail_lines.append(f"• {m}")
+    for r in rival_logs:
+        detail_lines.append(f"⚖️ {r}")
+
+    if detail_lines:
+        with st.expander("📋 Lineup Strategy & Balancing Details", expanded=False):
+            st.markdown("<br>".join(detail_lines), unsafe_allow_html=True)
 
     c_cnt = min(len(ta), len(tb))
     ta_d, ta_f = ta[ta["Position"] == "D"], ta[ta["Position"] == "F"]
