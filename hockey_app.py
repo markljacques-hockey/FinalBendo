@@ -65,6 +65,69 @@ st.markdown(
         width: auto !important;
     }
 
+    /* Keep the 3 Email buttons side-by-side on the same horizontal plane on iPhone & desktop */
+    div[data-testid="stHorizontalBlock"]:has(.email-btn-ios) {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+        gap: 6px !important;
+        width: 100% !important;
+        margin-top: 6px !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.email-btn-ios) > div[data-testid="stColumn"] {
+        min-width: 0 !important;
+        width: auto !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.email-btn-ios) > div[data-testid="stColumn"]:nth-child(1),
+    div[data-testid="stHorizontalBlock"]:has(.email-btn-ios) > div[data-testid="stColumn"]:nth-child(2) {
+        flex: 1.22 1 0 !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.email-btn-ios) > div[data-testid="stColumn"]:nth-child(3) {
+        flex: 0.86 1 0 !important;
+    }
+    .email-action-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        border-radius: 10px;
+        text-decoration: none !important;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        box-sizing: border-box;
+    }
+    .email-btn-ios {
+        min-height: 50px;
+        padding: 10px 6px;
+        font-size: 0.95rem;
+        font-weight: 800;
+        background-color: #2563eb;
+        border: 2px solid #93c5fd;
+        color: #ffffff !important;
+        box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+    }
+    .email-btn-default {
+        min-height: 50px;
+        padding: 10px 6px;
+        font-size: 0.95rem;
+        font-weight: 800;
+        background-color: #16a34a;
+        border: 2px solid #86efac;
+        color: #ffffff !important;
+        box-shadow: 0 2px 8px rgba(22, 163, 74, 0.35);
+    }
+    .email-btn-web {
+        min-height: 42px;
+        padding: 8px 5px;
+        font-size: 0.80rem;
+        font-weight: 700;
+        background-color: rgba(148, 163, 184, 0.22);
+        border: 1px solid rgba(148, 163, 184, 0.55);
+        color: #f8fafc !important;
+    }
+
     /* Compact Google Sheet link button & Refresh Sheet button */
     div[data-testid="stLinkButton"] a,
     .st-key-refresh_sheet_btn button {
@@ -1570,7 +1633,7 @@ else:
         bday_msg = get_birthday_message(w_df, "B-day")
         body = (
             f"{bday_msg}Hello everyone,\n\n"
-            f"Below are the current rosters (subject to changes) for the upcoming game.\n\n"
+            f"Below are the current rosters (subject to change) for the upcoming game.\n\n"
             f"{format_team_list(ta, 'RED TEAM')}\n"
             f"{format_team_list(tb, 'WHITE TEAM')}\n"
             f"Keep your sticks on the ice!"
@@ -1580,7 +1643,16 @@ else:
         s_body = urllib.parse.quote(body)
         s_bcc = urllib.parse.quote(bcc)
 
-        b1, b2, b3 = st.columns(3)
-        b1.link_button("📱 Default App", f"mailto:?bcc={s_bcc}&subject={subj}&body={s_body}")
-        b2.link_button("💻 Gmail Web", f"https://mail.google.com/mail/?view=cm&fs=1&bcc={s_bcc}&su={subj}&body={s_body}")
-        b3.link_button("🍎 iOS Gmail", f"googlegmail:///co?bcc={s_bcc}&subject={subj}&body={s_body}")
+        b1, b2, b3 = st.columns([1.22, 1.22, 0.86])
+        b1.markdown(
+            f'<a class="email-action-btn email-btn-ios" href="googlegmail:///co?bcc={s_bcc}&subject={subj}&body={s_body}">🍎 iOS Gmail</a>',
+            unsafe_allow_html=True,
+        )
+        b2.markdown(
+            f'<a class="email-action-btn email-btn-default" href="mailto:?bcc={s_bcc}&subject={subj}&body={s_body}">📱 Default App</a>',
+            unsafe_allow_html=True,
+        )
+        b3.markdown(
+            f'<a class="email-action-btn email-btn-web" href="https://mail.google.com/mail/?view=cm&fs=1&bcc={s_bcc}&su={subj}&body={s_body}" target="_blank" rel="noopener noreferrer">💻 Web Gmail</a>',
+            unsafe_allow_html=True,
+        )
