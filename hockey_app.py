@@ -524,7 +524,7 @@ def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets, master_nam
                 continue
 
             hdr_idx, norm_h = None, []
-            for candidate_r in range(min(5, len(all_vals))):
+            for candidate_r in range(min(10, len(all_vals))):
                 test_h = ["".join(str(h).lower().split()) for h in all_vals[candidate_r]]
                 if is_master_tab:
                     if any(k in test_h for k in ("name", "fullname", "first_name", "firstname")):
@@ -1271,6 +1271,7 @@ if st.session_state.active_view == "summary":
             st.session_state["last_auto_sync"] = ("ok", f"✅ Auto-saved ({datetime.now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
         else:
             st.session_state["last_auto_sync"] = ("err", f"❌ Auto-save failed: {msg}")
+        st.rerun()
 
     sync_state = st.session_state.get("last_auto_sync")
     if sync_state:
@@ -1280,6 +1281,16 @@ if st.session_state.active_view == "summary":
             st.error(sync_state[1])
     else:
         st.caption("🔄 Auto-sync active — any table edit saves directly to Google Sheets.")
+
+    if st.button("💾 Sync Availability to Google Sheet Now", type="secondary", use_container_width=True, key="manual_sync_now_btn"):
+        with st.spinner("Syncing to Google Sheets..."):
+            ok, msg = save_changes_to_google_sheet(sheet_url.strip(), st.session_state.summary_df, valid_sheets, master_name=master_name)
+        if ok:
+            load_google_sheet_data.clear()
+            st.session_state["last_auto_sync"] = ("ok", f"✅ Synced ({datetime.now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
+        else:
+            st.session_state["last_auto_sync"] = ("err", f"❌ Sync failed: {msg}")
+        st.rerun()
 
     st.subheader("Spares")
     st.markdown("#### 📱 Quick Text / Call Spares")
