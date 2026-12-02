@@ -620,6 +620,65 @@ def save_changes_to_google_sheet(sheet_url, summary_df, valid_sheets, master_nam
         return False, f"Error saving to Google Sheet: {e}"
 
 
+APPSTATE_TAB = "_AppState"
+
+
+def load_locked_lineups_from_sheet(sheet_url):
+    client, err = get_gspread_client()
+    if err:
+        return {}, err
+    sid = extract_sheet_id(sheet_url)
+    if not sid:
+        return {}, "Invalid Google Sheets URL."
+    try:
+        spreadsheet = client.open_by_key(sid)
+        ws_by_title = {ws.title: ws for ws in spreadsheet.worksheets()}
+        ws = ws_by_title.get(APPSTATE_TAB)
+        if ws is None:
+            return {}, None
+        rows = ws.get_all_values()
+        locked = {}
+        for r in rows[1:]:
+            if len(r) >= 2 and r[0].strip() and r[1].strip():
+                try:
+                    locked[r[0].strip()] = json.loads(r[1])
+                except Exception:
+                    continue
+        return locked, None
+    except Exception as e:
+        return {}, f"Could not load locked lineups: {e}"
+
+
+def save_locked_lineup_to_sheet(sheet_url, day_name, payload_dict):
+    client, err = get_gspread_client()
+    if err:
+        return False, err
+    sid = extract_sheet_id(sheet_url)
+    if not sid:
+        return False, "Invalid Google Sheets URL."
+    try:
+        spreadsheet = client.open_by_key(sid)
+        ws_by_title = {ws.title: ws for ws in spreadsheet.worksheets()}
+        ws = ws_by_title.get(APPSTATE_TAB)
+        if ws is None:
+            ws = spreadsheet.add_worksheet(title=APPSTATE_TAB, rows=20, cols=4)
+            ws.update("A1:C1", [["Day", "StateJSON", "UpdatedAt"]], value_input_option="RAW")
+        rows = ws.get_all_values()
+        now_str = datetime.now().strftime("%Y-%m-%d %I:%M:%S %p")
+        json_blob = json.dumps(payload_dict, separators=(",", ":"))
+        target_row = None
+        for idx, r in enumerate(rows[1:], start=2):
+            if r and r[0].strip() == day_name:
+                target_row = idx
+                break
+        if target_row is None:
+            target_row = max(2, len(rows) + 1)
+        ws.update(f"A{target_row}:C{target_row}", [[day_name, json_blob, now_str]], value_input_option="RAW")
+        return True, now_str
+    except Exception as e:
+        return False, f"Could not save locked lineup: {e}"
+
+
 # --- ROSTER PARSING & SUMMARY TABLE ---
 def find_col(df, names):
     targets = {"".join(t.lower().split()) for t in ([names] if isinstance(names, str) else names)}
@@ -1045,6 +1104,7 @@ with top_c1:
     if st.button("🔄 Refresh Sheet", type="secondary", use_container_width=True, key="refresh_sheet_btn"):
         load_google_sheet_data.clear()
         st.session_state.pop("summary_df", None)
+        st.session_state.pop("locked_lineups_map", None)
         st.rerun()
 with top_c2:
     if has_valid_url:
@@ -1070,7 +1130,7 @@ if error_msg:
 
 names = list(all_sheets.keys())
 master_name = next((s for s in names if "master" in s.lower()), None)
-blocked = ("master", "instructions", "instruction", "reference", "setup")
+blocked = ("master", "instructions", "instruction", "reference", "setup", "_appstate")
 valid_sheets = [s for s in names if not any(b in s.strip().lower() for b in blocked)]
 
 if not valid_sheets:
@@ -1263,7 +1323,12 @@ else:
     sel_day = render_day_selector_buttons(valid_sheets, "gen_target_day", "gen_day_btn")
     is_mon = "monday" in sel_day.strip().lower()
     is_wed = "wednesday" in sel_day.strip().lower()
-    seed = st.session_state.shuffle_seed
+
+    if "locked_lineups_map" not in st.session_state:
+        loaded_locks, lock_err = load_locked_lineups_from_sheet(sheet_url.strip())
+        st.session_state.locked_lineups_map = loaded_locks
+        if lock_err:
+            st.session_state["locked_lineup_warn"] = lock_err
 
     w_df = st.session_state.summary_df.copy()
     w_df["1st Choice"] = w_df["1st Choice"].fillna("").astype(str).str.strip().str.upper()
@@ -1281,9 +1346,6 @@ else:
         st.warning(f"No players checked in for **{sel_day}**. Use **Weekly Availability Summary** first.")
         st.stop()
 
-    total = len(avail)
-    TARGET_D, MIN_D_TOTAL, MIN_F_TOTAL = 8, 6, 12
-
     miss = avail[~avail["1st Choice"].isin(["F", "D"])]
     if not miss.empty:
         st.warning(f"⚠️ Missing 1st Choice for: **{', '.join(miss['Full Name'])}** (assigned as Forward; edit in Summary).")
@@ -1294,93 +1356,166 @@ else:
             for _, nr in noted.iterrows():
                 st.write(f"- **{nr['Full Name']}**: {nr['Notes']}")
 
-    avail = avail.sample(frac=1, random_state=seed).reset_index(drop=True)
-    avail["Status_Rank"] = avail["Reg / Spare"].apply(status_rank_val)
-    avail["Sort_First"] = avail["Full Name"].apply(lambda n: str(n).strip().lower())
-    avail["Eff_Score"] = avail.apply(lambda r: -1e9 if r["Status_Rank"] == 2 else float(r["Score"]), axis=1)
-    avail = avail.sort_values(
-        by=["Status_Rank", "Eff_Score", "Sort_First"],
-        ascending=[True, False, True],
-        kind="mergesort",
-    )
+    current_avail_keys = sorted(avail["Key"].tolist())
 
-    pool_d = avail[avail["1st Choice"] == "D"].copy()
-    pool_f = avail[avail["1st Choice"] != "D"].copy()
-    moved_f_to_d = False
+    def _compute_fresh_lineup(use_seed):
+        total_cnt = len(avail)
+        TARGET_D, MIN_D_TOTAL, MIN_F_TOTAL = 8, 6, 12
+        av = avail.sample(frac=1, random_state=use_seed).reset_index(drop=True)
+        av["Status_Rank"] = av["Reg / Spare"].apply(status_rank_val)
+        av["Sort_First"] = av["Full Name"].apply(lambda n: str(n).strip().lower())
+        av["Eff_Score"] = av.apply(lambda r: -1e9 if r["Status_Rank"] == 2 else float(r["Score"]), axis=1)
+        av = av.sort_values(
+            by=["Status_Rank", "Eff_Score", "Sort_First"],
+            ascending=[True, False, True],
+            kind="mergesort",
+        )
 
-    def sort_2nd_choice_cands(df_cands, protect_gary=False):
-        c = df_cands.copy()
-        if c.empty:
-            return c
-        if seed > 0:
-            c = c.sample(frac=1, random_state=seed)
-        if protect_gary:
-            c["Is_Gary"] = c["Full Name"].apply(clean_name_key) == clean_name_key("Gary Fera")
-            sort_cols = ["Is_Gary", "Status_Rank"] if seed > 0 else ["Is_Gary", "Status_Rank", "Score"]
-            asc_flags = [True, True] if seed > 0 else [True, True, False]
-            return c.sort_values(by=sort_cols, ascending=asc_flags, kind="mergesort").drop(columns=["Is_Gary"])
-        return c.sort_values(by=["Status_Rank"], ascending=[True], kind="mergesort") if seed > 0 else c
+        pool_d = av[av["1st Choice"] == "D"].copy()
+        pool_f = av[av["1st Choice"] != "D"].copy()
+        moved_f_to_d = False
+        info_msgs = []
 
-    # 1. Promote F -> D ONLY when short on Defense and enough Forwards remain
-    if len(pool_d) < TARGET_D:
-        if len(pool_d) < MIN_D_TOTAL:
-            needed_min = MIN_D_TOTAL - len(pool_d)
-            needed = needed_min + max(0, min(TARGET_D - MIN_D_TOTAL, len(pool_f) - needed_min - MIN_F_TOTAL))
+        def sort_2nd_choice_cands(df_cands, protect_gary=False):
+            c = df_cands.copy()
+            if c.empty:
+                return c
+            if use_seed > 0:
+                c = c.sample(frac=1, random_state=use_seed)
+            if protect_gary:
+                c["Is_Gary"] = c["Full Name"].apply(clean_name_key) == clean_name_key("Gary Fera")
+                sort_cols = ["Is_Gary", "Status_Rank"] if use_seed > 0 else ["Is_Gary", "Status_Rank", "Score"]
+                asc_flags = [True, True] if use_seed > 0 else [True, True, False]
+                return c.sort_values(by=sort_cols, ascending=asc_flags, kind="mergesort").drop(columns=["Is_Gary"])
+            return c.sort_values(by=["Status_Rank"], ascending=[True], kind="mergesort") if use_seed > 0 else c
+
+        if len(pool_d) < TARGET_D:
+            if len(pool_d) < MIN_D_TOTAL:
+                needed_min = MIN_D_TOTAL - len(pool_d)
+                needed = needed_min + max(0, min(TARGET_D - MIN_D_TOTAL, len(pool_f) - needed_min - MIN_F_TOTAL))
+            else:
+                needed = min(TARGET_D - len(pool_d), max(0, len(pool_f) - MIN_F_TOTAL))
+
+            if needed > 0:
+                cands = sort_2nd_choice_cands(pool_f[pool_f["2nd Choice"] == "D"], protect_gary=is_mon)
+                if not cands.empty:
+                    conv = cands.head(needed)
+                    pool_d = pd.concat([pool_d, conv])
+                    pool_f = pool_f.drop(conv.index)
+                    moved_f_to_d = True
+                    info_msgs.append(f"Balanced Defense: Moved {len(conv)} F -> D: **{', '.join(conv['Full Name'])}**")
+
+        if not moved_f_to_d:
+            if len(pool_d) > TARGET_D:
+                excess = len(pool_d) - TARGET_D
+                c_2nd = sort_2nd_choice_cands(pool_d[pool_d["2nd Choice"] == "F"])
+                conv = c_2nd.head(excess) if len(c_2nd) >= excess else pd.concat([c_2nd, pool_d.drop(c_2nd.index).tail(excess - len(c_2nd))])
+                pool_f = pd.concat([pool_f, conv])
+                pool_d = pool_d.drop(conv.index)
+                info_msgs.append(f"Balanced Defense (capped at 4 per team): Moved {len(conv)} D -> F: **{', '.join(conv['Full Name'])}**")
+
+            elif len(pool_d) % 2 == 1 and len(pool_d) > 4:
+                c_2nd = sort_2nd_choice_cands(pool_d[pool_d["2nd Choice"] == "F"])
+                conv = c_2nd.head(1) if not c_2nd.empty else pool_d.tail(1)
+                pool_f = pd.concat([pool_f, conv])
+                pool_d = pool_d.drop(conv.index)
+                info_msgs.append(f"Evened Defense ({len(pool_d) // 2} per team): Moved 1 D -> F: **{', '.join(conv['Full Name'])}**")
+
+            if len(pool_f) < MIN_F_TOTAL and len(pool_d) > MIN_D_TOTAL:
+                want_to_move = min(MIN_F_TOTAL - len(pool_f), len(pool_d) - MIN_D_TOTAL)
+                c_2nd_f = sort_2nd_choice_cands(pool_d[pool_d["2nd Choice"] == "F"])
+                if not c_2nd_f.empty and want_to_move > 0:
+                    conv_f = c_2nd_f.head(want_to_move)
+                    pool_f = pd.concat([pool_f, conv_f])
+                    pool_d = pool_d.drop(conv_f.index)
+                    info_msgs.append(f"Filled Forward Lines (min 3 D per team): Moved {len(conv_f)} D -> F: **{', '.join(conv_f['Full Name'])}**")
+
+        d_each_str = f"{len(pool_d) // 2} per team" if len(pool_d) % 2 == 0 else f"{(len(pool_d) + 1) // 2} / {len(pool_d) // 2} per team"
+        f_each_str = f"{len(pool_f) // 2} per team" if len(pool_f) % 2 == 0 else f"{(len(pool_f) + 1) // 2} / {len(pool_f) // 2} per team"
+        strat_msg = f"**Strategy ({sel_day}):** {total_cnt} players -> **{len(pool_d)} Defense** ({d_each_str}) & **{len(pool_f)} Forwards** ({f_each_str})"
+
+        t_a, t_b, c_d, c_f, r_logs = build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=use_seed)
+        if is_wed:
+            c_cnt = min(len(t_a), len(t_b))
+            gap = abs(get_top_n_score(t_a, c_cnt) - get_top_n_score(t_b, c_cnt))
+            if gap > 1.5:
+                ta_a, tb_a, cd_a, cf_a, rl_a = build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=True, seed=use_seed)
+                if abs(get_top_n_score(ta_a, c_cnt) - get_top_n_score(tb_a, c_cnt)) < gap:
+                    t_a, t_b, c_d, c_f, r_logs = ta_a, tb_a, cd_a, cf_a, rl_a
+
+        keep_cols = ["Full Name", "Position", "Reg / Spare", "Score", "Email", "Phone", "Notes"]
+        payload = {
+            "seed": int(use_seed),
+            "avail_keys": current_avail_keys,
+            "ta": t_a[keep_cols].to_dict(orient="records"),
+            "tb": t_b[keep_cols].to_dict(orient="records"),
+            "cuts_d": c_d["Full Name"].tolist() if not c_d.empty else [],
+            "cuts_f": c_f["Full Name"].tolist() if not c_f.empty else [],
+            "info_msgs": info_msgs,
+            "strategy_msg": strat_msg,
+            "rival_logs": r_logs,
+        }
+        return payload
+
+    action_shuffle = st.session_state.pop("trigger_shuffle_day", False)
+    action_regen = st.session_state.pop("trigger_regen_day", False)
+    saved_state = st.session_state.locked_lineups_map.get(sel_day)
+
+    if saved_state is None or action_shuffle or action_regen:
+        if action_shuffle:
+            next_seed = (int(saved_state.get("seed", 0)) + 1) if saved_state else (st.session_state.shuffle_seed + 1)
+        elif action_regen:
+            next_seed = 0
         else:
-            needed = min(TARGET_D - len(pool_d), max(0, len(pool_f) - MIN_F_TOTAL))
+            next_seed = st.session_state.shuffle_seed
 
-        if needed > 0:
-            cands = sort_2nd_choice_cands(pool_f[pool_f["2nd Choice"] == "D"], protect_gary=is_mon)
-            if not cands.empty:
-                conv = cands.head(needed)
-                pool_d = pd.concat([pool_d, conv])
-                pool_f = pool_f.drop(conv.index)
-                moved_f_to_d = True
-                st.info(f"Balanced Defense: Moved {len(conv)} F -> D: **{', '.join(conv['Full Name'])}**")
+        st.session_state.shuffle_seed = next_seed
+        saved_state = _compute_fresh_lineup(next_seed)
+        st.session_state.locked_lineups_map[sel_day] = saved_state
+        ok_lock, lock_info = save_locked_lineup_to_sheet(sheet_url.strip(), sel_day, saved_state)
+        if ok_lock:
+            load_google_sheet_data.clear()
+            st.session_state["locked_lineup_status"] = f"🔒 Lineup locked & synced ({lock_info})"
+        else:
+            st.session_state["locked_lineup_status"] = f"⚠️ Locked locally (sheet sync warning: {lock_info})"
 
-    # 2. Move D -> F ONLY if no F -> D promotion occurred on this lineup
-    if not moved_f_to_d:
-        if len(pool_d) > TARGET_D:
-            excess = len(pool_d) - TARGET_D
-            c_2nd = sort_2nd_choice_cands(pool_d[pool_d["2nd Choice"] == "F"])
-            conv = c_2nd.head(excess) if len(c_2nd) >= excess else pd.concat([c_2nd, pool_d.drop(c_2nd.index).tail(excess - len(c_2nd))])
-            pool_f = pd.concat([pool_f, conv])
-            pool_d = pool_d.drop(conv.index)
-            st.info(f"Balanced Defense (capped at 4 per team): Moved {len(conv)} D -> F: **{', '.join(conv['Full Name'])}**")
+    saved_keys = sorted(saved_state.get("avail_keys", []))
+    roster_changed_since_lock = bool(saved_keys) and (saved_keys != current_avail_keys)
 
-        elif len(pool_d) % 2 == 1 and len(pool_d) > 4:
-            c_2nd = sort_2nd_choice_cands(pool_d[pool_d["2nd Choice"] == "F"])
-            conv = c_2nd.head(1) if not c_2nd.empty else pool_d.tail(1)
-            pool_f = pd.concat([pool_f, conv])
-            pool_d = pool_d.drop(conv.index)
-            st.info(f"Evened Defense ({len(pool_d) // 2} per team): Moved 1 D -> F: **{', '.join(conv['Full Name'])}**")
+    if roster_changed_since_lock:
+        st.warning(
+            f"⚠️ **{sel_day}** attendance changed since this lineup was locked. "
+            "Your locked lineup is preserved below—tap **🔄 Update Lineups for Roster Change** or **🔀 Shuffle Teams Again** when ready."
+        )
+        if st.button("🔄 Update Lineups for Roster Change", type="primary", use_container_width=True, key="regen_roster_btn"):
+            st.session_state["trigger_regen_day"] = True
+            st.rerun()
 
-        if len(pool_f) < MIN_F_TOTAL and len(pool_d) > MIN_D_TOTAL:
-            want_to_move = min(MIN_F_TOTAL - len(pool_f), len(pool_d) - MIN_D_TOTAL)
-            c_2nd_f = sort_2nd_choice_cands(pool_d[pool_d["2nd Choice"] == "F"])
-            if not c_2nd_f.empty and want_to_move > 0:
-                conv_f = c_2nd_f.head(want_to_move)
-                pool_f = pd.concat([pool_f, conv_f])
-                pool_d = pool_d.drop(conv_f.index)
-                st.info(f"Filled Forward Lines (min 3 D per team): Moved {len(conv_f)} D -> F: **{', '.join(conv_f['Full Name'])}**")
+    for m in saved_state.get("info_msgs", []):
+        st.info(m)
+    if saved_state.get("strategy_msg"):
+        st.info(saved_state["strategy_msg"])
 
-    d_each_str = f"{len(pool_d) // 2} per team" if len(pool_d) % 2 == 0 else f"{(len(pool_d) + 1) // 2} / {len(pool_d) // 2} per team"
-    f_each_str = f"{len(pool_f) // 2} per team" if len(pool_f) % 2 == 0 else f"{(len(pool_f) + 1) // 2} / {len(pool_f) // 2} per team"
-    st.info(f"**Strategy ({sel_day}):** {total} players -> **{len(pool_d)} Defense** ({d_each_str}) & **{len(pool_f)} Forwards** ({f_each_str})")
+    keep_cols = ["Full Name", "Position", "Reg / Spare", "Score", "Email", "Phone", "Notes"]
+    ta = pd.DataFrame(saved_state.get("ta", []), columns=keep_cols)
+    tb = pd.DataFrame(saved_state.get("tb", []), columns=keep_cols)
+    if not ta.empty:
+        ta["Score"] = pd.to_numeric(ta["Score"], errors="coerce").fillna(0.0)
+    if not tb.empty:
+        tb["Score"] = pd.to_numeric(tb["Score"], errors="coerce").fillna(0.0)
 
-    ta, tb, cuts_d, cuts_f, rival_logs = build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=seed)
-
-    if is_wed:
-        c_cnt = min(len(ta), len(tb))
-        gap = abs(get_top_n_score(ta, c_cnt) - get_top_n_score(tb, c_cnt))
-        if gap > 1.5:
-            ta_a, tb_a, cd_a, cf_a, rl_a = build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=True, seed=seed)
-            if abs(get_top_n_score(ta_a, c_cnt) - get_top_n_score(tb_a, c_cnt)) < gap:
-                ta, tb, cuts_d, cuts_f, rival_logs = ta_a, tb_a, cd_a, cf_a, rl_a
+    cuts_d = pd.DataFrame({"Full Name": saved_state.get("cuts_d", [])})
+    cuts_f = pd.DataFrame({"Full Name": saved_state.get("cuts_f", [])})
+    rival_logs = saved_state.get("rival_logs", [])
 
     if st.button("🔀 Shuffle Teams Again", type="secondary", use_container_width=True, key="shuffle_teams_btn"):
-        st.session_state.shuffle_seed += 1
+        st.session_state["trigger_shuffle_day"] = True
         st.rerun()
+
+    if st.session_state.get("locked_lineup_status"):
+        st.caption(st.session_state["locked_lineup_status"])
+    else:
+        st.caption(f"🔒 Locked {sel_day} lineup active — stays identical across reloads & devices until shuffled or updated.")
 
     if rival_logs:
         st.divider()
@@ -1424,7 +1559,7 @@ else:
         bday_msg = get_birthday_message(w_df, "B-day")
         body = (
             f"{bday_msg}Hello everyone,\n\n"
-            f"Here are the rosters for the upcoming game:\n\n"
+            f"Below are the current rosters (subject to changes) for the upcoming game.\n\n"
             f"{format_team_list(ta, 'RED TEAM')}\n"
             f"{format_team_list(tb, 'WHITE TEAM')}\n"
             f"Keep your sticks on the ice!"
