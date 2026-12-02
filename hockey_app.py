@@ -1300,7 +1300,7 @@ if st.session_state.active_view == "summary":
     st.markdown(cards_html, unsafe_allow_html=True)
 
     disp_cols = ["Full Name", "Reg / Spare", "Days"] + valid_sheets + ["Phone", "1st Choice", "2nd Choice", "Score", "Notes"]
-    default_visible_cols = [c for c in disp_cols if c != "Score"]
+    default_visible_cols = [c for c in disp_cols if c not in ("Score", "Reg / Spare")]
     cfg = {
         "Full Name": st.column_config.TextColumn("Player Name", disabled=True, pinned=True, width=148),
         "Reg / Spare": st.column_config.TextColumn(
