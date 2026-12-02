@@ -1300,7 +1300,7 @@ if st.session_state.active_view == "summary":
     disp_cols = ["Full Name", "Reg / Spare", "Days"] + valid_sheets + ["Phone", "1st Choice", "2nd Choice", "Score", "Notes"]
     default_visible_cols = [c for c in disp_cols if c != "Score"]
     cfg = {
-        "Full Name": st.column_config.TextColumn("Player Name", disabled=True, pinned=True, width=185),
+        "Full Name": st.column_config.TextColumn("Player Name", disabled=True, pinned=True, width=148),
         "Reg / Spare": st.column_config.TextColumn(
             "Reg / Spare",
             help="e.g. R, S, IR, S - IR (any IR entry sorts to the bottom alphabetically)",
