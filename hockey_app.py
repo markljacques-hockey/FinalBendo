@@ -325,10 +325,12 @@ st.markdown(
     }
     .roster-table th.pos-col,
     .roster-table td.pos-col {
-        width: 20px;
+        width: 28px;
         text-align: center;
         padding-left: 1px;
         padding-right: 1px;
+        white-space: nowrap;
+        word-break: keep-all;
     }
     .roster-table td {
         font-size: clamp(0.69rem, 2.95vw, 0.80rem);
