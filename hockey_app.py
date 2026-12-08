@@ -46,6 +46,16 @@ st.set_page_config(page_title="Hockey Team Balancer", page_icon="🏒", layout="
 st.markdown(
     """
     <style>
+    /* Hide Streamlit's top-right app chrome (Deploy button, 3-dot menu, status widget) while keeping the table eye icon */
+    [data-testid="stToolbar"],
+    #MainMenu,
+    [data-testid="stStatusWidget"],
+    [data-testid="stDecoration"],
+    header[data-testid="stHeader"] {
+        display: none !important;
+        visibility: hidden !important;
+    }
+
     /* Base button sizing & typography */
     div[data-testid="stButton"] button {
         border-radius: 12px !important;
