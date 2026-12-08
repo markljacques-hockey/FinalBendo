@@ -6,7 +6,9 @@ import urllib.request
 import io
 import re
 import json
+import math
 import random
+from itertools import combinations
 from datetime import datetime, timedelta, timezone
 try:
     from zoneinfo import ZoneInfo
@@ -38,7 +40,7 @@ try:
 except ImportError:
     HAS_GSPREAD = False
 
-st.set_page_config(page_title="Hockey Team Balancer", layout="wide")
+st.set_page_config(page_title="Hockey Team Balancer", page_icon="🏒", layout="wide")
 
 # Mobile-first CSS for iPhone & desktop
 st.markdown(
@@ -265,6 +267,25 @@ st.markdown(
         background-color: #4338ca !important;
     }
 
+    /* Lock In the Line-ups Button */
+    .st-key-lock_in_lineups_btn button {
+        background-color: #0d9488 !important;
+        border: 2px solid #5eead4 !important;
+        box-shadow: 0 3px 10px rgba(13, 148, 136, 0.35) !important;
+    }
+    .st-key-lock_in_lineups_btn button p,
+    .st-key-lock_in_lineups_btn button span,
+    .st-key-lock_in_lineups_btn button div {
+        color: #ffffff !important;
+        font-size: 1.06rem !important;
+        font-weight: 800 !important;
+        opacity: 1 !important;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35) !important;
+    }
+    .st-key-lock_in_lineups_btn button:hover {
+        background-color: #0f766e !important;
+    }
+
     /* Side-by-side game-day player counters on iPhone & desktop */
     .day-metrics-row {
         display: flex;
@@ -455,7 +476,7 @@ st.markdown(
 
 # PASTE YOUR GOOGLE SHEET URL BETWEEN THE QUOTES BELOW:
 DEFAULT_GOOGLE_SHEET_URL = (
-    "https://docs.google.com/spreadsheets/d/1zUnLUXHHjZpkA-g_3a3gxIn8I0N0ujuvSe3N3BpdPb8/edit?usp=sharing"
+    "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID_HERE/edit"
 )
 
 if "shuffle_seed" not in st.session_state:
@@ -1160,6 +1181,59 @@ def style_spare_rows(df, disp_cols):
     )
 
 
+SIGN_OFF_PHRASES = [
+    "Keep your sticks on the ice and your Advil in the bag!",
+    "Short shifts, long stretches, and no sudden movements—see you at the rink!",
+    "Remember: the older we get, the better we used to be. See you at 8:50!",
+    "Pace yourselves out there—the real battle is putting the socks on afterward!",
+    "Keep your head up, your stick on the ice, and your cardiologist on speed dial!",
+    "No scouts in the stands tomorrow, boys—just show up and have fun!",
+    "First one to the blue line gets a breather—see you at puck drop!",
+    "Stretch twice, skate once—see you on the ice!",
+    "Keep your sticks on the ice and your knees well-oiled!",
+    "Play hard, take short shifts, and save a little energy for the parking lot!",
+    "Remember: passing is faster than skating, especially at our age!",
+    "May your passes be crisp and your groins stay intact—see you at the rink!",
+    "Two Advil before, two after—see you on the ice!",
+    "Keep your shifts short and your excuses ready—see you at puck drop!",
+    "Remember: glide is a valid skating stride. See you at 8:50!",
+    "No slapshots from the blue line—some of us have to drive home afterward!",
+    "Backchecking is optional, coffee afterward is mandatory—see you at the rink!",
+    "May your tape stay dry and your hip flexors stay forgiving!",
+    "We're not slow, we're just conserving energy for the third period—see you out there!",
+    "Keep your sticks on the ice and your ice packs in the freezer!",
+    "Remember: a good pass beats a bad knee every time. See you at 8:50!",
+    "First shift is for warming up, second shift is for catching your breath—see you on the ice!",
+    "Play smart, skate safe, and don't pull anything reaching for a bad pass!",
+    "See you at the rink—may the Zamboni gods bless us with fast ice and forgiving boards!",
+]
+
+
+def get_next_signoff_index(locks_map):
+    max_idx = -1
+    if isinstance(locks_map, dict):
+        for val in locks_map.values():
+            if isinstance(val, dict) and "signoff_idx" in val:
+                try:
+                    max_idx = max(max_idx, int(val["signoff_idx"]))
+                except (ValueError, TypeError):
+                    pass
+    return (max_idx + 1) % len(SIGN_OFF_PHRASES)
+
+
+def get_signoff_phrase(state_obj):
+    if isinstance(state_obj, dict):
+        custom = str(state_obj.get("signoff_text", "")).strip()
+        if custom:
+            return custom
+        if "signoff_idx" in state_obj:
+            try:
+                return SIGN_OFF_PHRASES[int(state_obj["signoff_idx"]) % len(SIGN_OFF_PHRASES)]
+            except (ValueError, TypeError):
+                pass
+    return SIGN_OFF_PHRASES[0]
+
+
 def format_team_list(df, team_name):
     if df.empty:
         return f"{team_name} (0 players):\n"
@@ -1226,6 +1300,38 @@ def build_compact_team_card_html(
         f'<table class="roster-table"><thead><tr><th>Player</th><th class="pos-col">Pos</th></tr></thead>'
         f'<tbody>{"".join(rows_html)}</tbody></table></div>'
     )
+
+
+def build_rosters_grid_html(df_red, df_white, is_prev=False):
+    c_cnt = min(len(df_red), len(df_white))
+    r_d, r_f = df_red[df_red["Position"] == "D"], df_red[df_red["Position"] == "F"]
+    w_d, w_f = df_white[df_white["Position"] == "D"], df_white[df_white["Position"] == "F"]
+    rd_n, rf_n, wd_n, wf_n = len(r_d), len(r_f), len(w_d), len(w_f)
+    min_d, min_f = min(rd_n, wd_n), min(rf_n, wf_n)
+
+    top_pos_r = ([] if rd_n == wd_n else [f"<strong>Top {min_d} D:</strong> {get_top_n_score(r_d, min_d):.1f}"]) + (
+        [] if rf_n == wf_n else [f"<strong>Top {min_f} F:</strong> {get_top_n_score(r_f, min_f):.1f}"]
+    )
+    top_pos_w = ([] if rd_n == wd_n else [f"<strong>Top {min_d} D:</strong> {get_top_n_score(w_d, min_d):.1f}"]) + (
+        [] if rf_n == wf_n else [f"<strong>Top {min_f} F:</strong> {get_top_n_score(w_f, min_f):.1f}"]
+    )
+
+    red_title = "Red Team" if is_prev else "🔴 Red Team"
+    white_title = "White Team" if is_prev else "⚪ White Team"
+    red_cls = "team-card-prev" if is_prev else "team-card-red"
+    white_cls = "team-card-prev" if is_prev else "team-card-white"
+
+    red_html = build_compact_team_card_html(
+        df_red, red_title, red_cls, df_red["Score"].sum(), r_d["Score"].sum(), r_f["Score"].sum(),
+        rd_n, rf_n, show_top_overall=(len(df_red) != len(df_white)), c_cnt=c_cnt,
+        fair_score=get_top_n_score(df_red, c_cnt), top_pos_parts=top_pos_r, highlight_spares=(not is_prev),
+    )
+    white_html = build_compact_team_card_html(
+        df_white, white_title, white_cls, df_white["Score"].sum(), w_d["Score"].sum(), w_f["Score"].sum(),
+        wd_n, wf_n, show_top_overall=(len(df_red) != len(df_white)), c_cnt=c_cnt,
+        fair_score=get_top_n_score(df_white, c_cnt), top_pos_parts=top_pos_w, highlight_spares=(not is_prev),
+    )
+    return f'<div class="rosters-grid">{red_html}{white_html}</div>'
 
 
 def _set_state_val(key, val):
@@ -1583,39 +1689,22 @@ else:
         moved_f_to_d = False
         info_msgs = []
 
-        def sort_2nd_choice_cands(df_cands, protect_gary=False, avoid_prev_f=False):
+        def sort_2nd_choice_cands(df_cands, protect_gary=False):
             c = df_cands.copy()
             if c.empty:
                 return c
             if use_seed > 0:
                 c = c.sample(frac=1, random_state=use_seed)
-            sort_cols = []
-            asc_flags = []
-            temp_cols = []
             if protect_gary:
                 c["Is_Gary"] = c["Full Name"].apply(clean_name_key) == clean_name_key("Gary Fera")
-                sort_cols.append("Is_Gary")
-                asc_flags.append(True)
-                temp_cols.append("Is_Gary")
-            if avoid_prev_f and prev_f_keys:
-                c["Played_F_Last"] = c["Full Name"].apply(lambda n: clean_name_key(n) in prev_f_keys)
-                sort_cols.append("Played_F_Last")
-                asc_flags.append(True)
-                temp_cols.append("Played_F_Last")
-            sort_cols.append("Status_Rank")
-            asc_flags.append(True)
-            if use_seed == 0 and protect_gary:
-                sort_cols.append("Score")
-                asc_flags.append(False)
-            out_c = c.sort_values(by=sort_cols, ascending=asc_flags, kind="mergesort")
-            return out_c.drop(columns=temp_cols) if temp_cols else out_c
+                sort_cols = ["Is_Gary", "Status_Rank"] if use_seed > 0 else ["Is_Gary", "Status_Rank", "Score"]
+                asc_flags = [True, True] if use_seed > 0 else [True, True, False]
+                return c.sort_values(by=sort_cols, ascending=asc_flags, kind="mergesort").drop(columns=["Is_Gary"])
+            return c.sort_values(by=["Status_Rank"], ascending=[True], kind="mergesort") if use_seed > 0 else c
 
         def _pick_d_to_f(pool_d_df, count_needed):
             if count_needed <= 0 or pool_d_df.empty:
                 return pool_d_df.iloc[0:0]
-
-            from itertools import combinations
-            import math
 
             # Build ordered candidate pool: 2nd Choice == "F" first, then remaining D's (Spares before Regulars)
             c_2nd = pool_d_df[pool_d_df["2nd Choice"] == "F"].sort_values(
@@ -1744,71 +1833,85 @@ else:
         }
         return payload
 
+    if "draft_lineups_map" not in st.session_state:
+        st.session_state.draft_lineups_map = {}
+
     action_shuffle = st.session_state.pop("trigger_shuffle_day", False)
     action_regen = st.session_state.pop("trigger_regen_day", False)
-    saved_state = st.session_state.locked_lineups_map.get(sel_day)
+    action_lock_in = st.session_state.pop("trigger_lock_in_day", False)
 
-    def _violates_mandatory_split(state_obj):
-        if not state_obj:
-            return False
-        for team_key in ("ta", "tb"):
-            names_in_team = [str(r.get("Full Name", "")) for r in state_obj.get(team_key, [])]
-            has_jamie = any(
-                len([p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p]) >= 2
-                and [p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p][0] == "jamie"
-                and [p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p][-1] == "devin"
-                for nm in names_in_team
-            )
-            has_joe = any(
-                len([p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p]) >= 2
-                and [p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p][0] == "joe"
-                and [p for p in re.split(r"[^a-z0-9]+", nm.lower()) if p][-1] == "brannagan"
-                for nm in names_in_team
-            )
-            if has_jamie and has_joe:
-                return True
-        return False
+    official_locked_state = st.session_state.locked_lineups_map.get(sel_day)
+    draft_state = st.session_state.draft_lineups_map.get(sel_day)
 
-    if saved_state is None or action_shuffle or action_regen or _violates_mandatory_split(saved_state):
-        prior_same_day_snapshot = None
-        if isinstance(saved_state, dict):
-            if action_regen and (saved_state.get("ta") or saved_state.get("tb")):
-                prior_same_day_snapshot = {
-                    "ta": saved_state.get("ta", []),
-                    "tb": saved_state.get("tb", []),
-                    "updated_at": saved_state.get("updated_at", ""),
-                }
-            elif isinstance(saved_state.get("prev_archive"), dict):
-                prior_same_day_snapshot = saved_state["prev_archive"]
-
+    if action_shuffle or action_regen:
+        base_for_seed = draft_state if draft_state is not None else official_locked_state
         if action_shuffle:
-            next_seed = (int(saved_state.get("seed", 0)) + 1) if saved_state else (st.session_state.shuffle_seed + 1)
-        elif action_regen:
-            next_seed = 0
+            next_seed = (int(base_for_seed.get("seed", 0)) + 1) if base_for_seed else (st.session_state.shuffle_seed + 1)
         else:
-            next_seed = st.session_state.shuffle_seed
+            next_seed = 0
 
         st.session_state.shuffle_seed = next_seed
-        saved_state = _compute_fresh_lineup(next_seed)
-        if prior_same_day_snapshot:
-            saved_state["prev_archive"] = prior_same_day_snapshot
-        st.session_state.locked_lineups_map[sel_day] = saved_state
-        ok_lock, lock_info = save_locked_lineup_to_sheet(sheet_url.strip(), sel_day, saved_state)
-        if ok_lock:
-            saved_state["updated_at"] = lock_info
-            saved_state["tz_local"] = True
-            load_google_sheet_data.clear()
-            st.session_state["locked_lineup_status"] = f"🔒 Lineup locked & synced ({lock_info})"
-        else:
-            st.session_state["locked_lineup_status"] = f"⚠️ Locked locally (sheet sync warning: {lock_info})"
+        new_draft = _compute_fresh_lineup(next_seed)
+        new_draft["locked_in"] = False
+        st.session_state.draft_lineups_map[sel_day] = new_draft
+        active_state = new_draft
+        is_lineup_locked_in = False
 
+    elif action_lock_in:
+        to_lock = dict(draft_state if draft_state is not None else (official_locked_state or _compute_fresh_lineup(0)))
+        prior_same_day_snapshot = None
+        if isinstance(official_locked_state, dict):
+            if official_locked_state.get("ta") or official_locked_state.get("tb"):
+                prior_same_day_snapshot = {
+                    "ta": official_locked_state.get("ta", []),
+                    "tb": official_locked_state.get("tb", []),
+                    "updated_at": official_locked_state.get("updated_at", ""),
+                }
+            elif isinstance(official_locked_state.get("prev_archive"), dict):
+                prior_same_day_snapshot = official_locked_state["prev_archive"]
+        if prior_same_day_snapshot:
+            to_lock["prev_archive"] = prior_same_day_snapshot
+        next_so_idx = get_next_signoff_index(st.session_state.locked_lineups_map)
+        to_lock["signoff_idx"] = next_so_idx
+        to_lock["signoff_text"] = SIGN_OFF_PHRASES[next_so_idx]
+        to_lock["locked_in"] = True
+
+        st.session_state.locked_lineups_map[sel_day] = to_lock
+        st.session_state.draft_lineups_map.pop(sel_day, None)
+        ok_lock, lock_info = save_locked_lineup_to_sheet(sheet_url.strip(), sel_day, to_lock)
+        if ok_lock:
+            to_lock["updated_at"] = lock_info
+            to_lock["tz_local"] = True
+            load_google_sheet_data.clear()
+            st.session_state["locked_lineup_status"] = f"🔒 Line-ups locked in & synced ({lock_info})"
+        else:
+            st.session_state["locked_lineup_status"] = f"⚠️ Locked in locally (sheet sync warning: {lock_info})"
+        active_state = to_lock
+        is_lineup_locked_in = True
+
+    elif draft_state is not None:
+        active_state = draft_state
+        is_lineup_locked_in = False
+
+    elif official_locked_state is not None:
+        active_state = official_locked_state
+        is_lineup_locked_in = bool(official_locked_state.get("locked_in", True))
+
+    else:
+        new_draft = _compute_fresh_lineup(st.session_state.shuffle_seed)
+        new_draft["locked_in"] = False
+        st.session_state.draft_lineups_map[sel_day] = new_draft
+        active_state = new_draft
+        is_lineup_locked_in = False
+
+    saved_state = active_state
     saved_keys = sorted(saved_state.get("avail_keys", []))
     roster_changed_since_lock = bool(saved_keys) and (saved_keys != current_avail_keys)
 
     if roster_changed_since_lock:
         st.warning(
-            f"⚠️ **{sel_day}** attendance changed since this lineup was locked. "
-            "Your locked lineup is preserved below—tap **🔄 Update Lineups for Roster Change** or **🔀 Shuffle Teams Again** when ready."
+            f"⚠️ **{sel_day}** attendance changed since this lineup was generated. "
+            "Your current lineup is preserved below—tap **🔄 Update Lineups for Roster Change** or **🔀 Shuffle Teams Again** when ready."
         )
         if st.button("🔄 Update Lineups for Roster Change", type="primary", use_container_width=True, key="regen_roster_btn"):
             st.session_state["trigger_regen_day"] = True
@@ -1826,14 +1929,32 @@ else:
     cuts_f = pd.DataFrame({"Full Name": saved_state.get("cuts_f", [])})
     rival_logs = saved_state.get("rival_logs", [])
 
-    if st.button("🔀 Shuffle Teams Again", type="secondary", use_container_width=True, key="shuffle_teams_btn"):
-        st.session_state["trigger_shuffle_day"] = True
-        st.rerun()
+    act_c1, act_c2 = st.columns(2)
+    with act_c1:
+        if st.button("🔀 Shuffle Teams Again", type="secondary", use_container_width=True, key="shuffle_teams_btn"):
+            st.session_state["trigger_shuffle_day"] = True
+            st.rerun()
+    with act_c2:
+        lock_btn_label = "✅ Line-ups Locked In" if is_lineup_locked_in else "🔒 Lock In the Line-ups"
+        if st.button(
+            lock_btn_label,
+            type="primary",
+            use_container_width=True,
+            disabled=is_lineup_locked_in,
+            key="lock_in_lineups_btn",
+        ):
+            st.session_state["trigger_lock_in_day"] = True
+            st.rerun()
 
-    if st.session_state.get("locked_lineup_status"):
-        st.caption(st.session_state["locked_lineup_status"])
+    if is_lineup_locked_in:
+        if st.session_state.get("locked_lineup_status"):
+            st.caption(st.session_state["locked_lineup_status"])
+        else:
+            ts_lbl = str(saved_state.get("updated_at", "")).strip()
+            ts_part = f" ({ts_lbl})" if ts_lbl else ""
+            st.caption(f"🔒 Locked {sel_day} line-ups active{ts_part} — held steady across reloads & devices until shuffled and locked again.")
     else:
-        st.caption(f"🔒 Locked {sel_day} lineup active — stays identical across reloads & devices until shuffled or updated.")
+        st.info("👀 **Preview Mode:** Review or shuffle the teams below, then tap **🔒 Lock In the Line-ups** to save them across devices and generate the email draft.")
 
     detail_lines = []
     if saved_state.get("strategy_msg"):
@@ -1874,51 +1995,9 @@ else:
         prev_ts = str(prev_game_state.get("updated_at", "")).strip()
         exp_label = f"📜 Previous Game Lineup ({prev_game_day})" + (f" — {prev_ts}" if prev_ts else "")
         with st.expander(exp_label, expanded=False):
-            p_cnt = min(len(prev_ta), len(prev_tb))
-            p_ta_d, p_ta_f = prev_ta[prev_ta["Position"] == "D"], prev_ta[prev_ta["Position"] == "F"]
-            p_tb_d, p_tb_f = prev_tb[prev_tb["Position"] == "D"], prev_tb[prev_tb["Position"] == "F"]
-            p_da_n, p_fa_n, p_db_n, p_fb_n = len(p_ta_d), len(p_ta_f), len(p_tb_d), len(p_tb_f)
-            p_min_d, p_min_f = min(p_da_n, p_db_n), min(p_fa_n, p_fb_n)
+            st.markdown(build_rosters_grid_html(prev_ta, prev_tb, is_prev=True), unsafe_allow_html=True)
 
-            p_top_pos_a = ([] if p_da_n == p_db_n else [f"<strong>Top {p_min_d} D:</strong> {get_top_n_score(p_ta_d, p_min_d):.1f}"]) + (
-                [] if p_fa_n == p_fb_n else [f"<strong>Top {p_min_f} F:</strong> {get_top_n_score(p_ta_f, p_min_f):.1f}"]
-            )
-            p_top_pos_b = ([] if p_da_n == p_db_n else [f"<strong>Top {p_min_d} D:</strong> {get_top_n_score(p_tb_d, p_min_d):.1f}"]) + (
-                [] if p_fa_n == p_fb_n else [f"<strong>Top {p_min_f} F:</strong> {get_top_n_score(p_tb_f, p_min_f):.1f}"]
-            )
-
-            prev_red_html = build_compact_team_card_html(
-                prev_ta, "Red Team", "team-card-prev", prev_ta["Score"].sum(), p_ta_d["Score"].sum(), p_ta_f["Score"].sum(),
-                p_da_n, p_fa_n, show_top_overall=(len(prev_ta) != len(prev_tb)), c_cnt=p_cnt, fair_score=get_top_n_score(prev_ta, p_cnt), top_pos_parts=p_top_pos_a, highlight_spares=False,
-            )
-            prev_white_html = build_compact_team_card_html(
-                prev_tb, "White Team", "team-card-prev", prev_tb["Score"].sum(), p_tb_d["Score"].sum(), p_tb_f["Score"].sum(),
-                p_db_n, p_fb_n, show_top_overall=(len(prev_ta) != len(prev_tb)), c_cnt=p_cnt, fair_score=get_top_n_score(prev_tb, p_cnt), top_pos_parts=p_top_pos_b, highlight_spares=False,
-            )
-            st.markdown(f'<div class="rosters-grid">{prev_red_html}{prev_white_html}</div>', unsafe_allow_html=True)
-
-    c_cnt = min(len(ta), len(tb))
-    ta_d, ta_f = ta[ta["Position"] == "D"], ta[ta["Position"] == "F"]
-    tb_d, tb_f = tb[tb["Position"] == "D"], tb[tb["Position"] == "F"]
-    da_n, fa_n, db_n, fb_n = len(ta_d), len(ta_f), len(tb_d), len(tb_f)
-    min_d, min_f = min(da_n, db_n), min(fa_n, fb_n)
-
-    top_pos_a = ([] if da_n == db_n else [f"<strong>Top {min_d} D:</strong> {get_top_n_score(ta_d, min_d):.1f}"]) + (
-        [] if fa_n == fb_n else [f"<strong>Top {min_f} F:</strong> {get_top_n_score(ta_f, min_f):.1f}"]
-    )
-    top_pos_b = ([] if da_n == db_n else [f"<strong>Top {min_d} D:</strong> {get_top_n_score(tb_d, min_d):.1f}"]) + (
-        [] if fa_n == fb_n else [f"<strong>Top {min_f} F:</strong> {get_top_n_score(tb_f, min_f):.1f}"]
-    )
-
-    red_card_html = build_compact_team_card_html(
-        ta, "🔴 Red Team", "team-card-red", ta["Score"].sum(), ta_d["Score"].sum(), ta_f["Score"].sum(),
-        da_n, fa_n, show_top_overall=(len(ta) != len(tb)), c_cnt=c_cnt, fair_score=get_top_n_score(ta, c_cnt), top_pos_parts=top_pos_a,
-    )
-    white_card_html = build_compact_team_card_html(
-        tb, "⚪ White Team", "team-card-white", tb["Score"].sum(), tb_d["Score"].sum(), tb_f["Score"].sum(),
-        db_n, fb_n, show_top_overall=(len(ta) != len(tb)), c_cnt=c_cnt, fair_score=get_top_n_score(tb, c_cnt), top_pos_parts=top_pos_b,
-    )
-    st.markdown(f'<div class="rosters-grid">{red_card_html}{white_card_html}</div>', unsafe_allow_html=True)
+    st.markdown(build_rosters_grid_html(ta, tb, is_prev=False), unsafe_allow_html=True)
 
     if not cuts_d.empty or not cuts_f.empty:
         st.error(f"🚫 Cuts: {len(cuts_d)} D, {len(cuts_f)} F")
@@ -1928,32 +2007,49 @@ else:
             st.write(f"F: {', '.join(cuts_f['Full Name'])}")
 
     st.divider()
-    all_p = pd.concat([ta, tb])
-    if not all_p.empty:
-        bcc = ",".join(e for e in all_p["Email"].unique() if pd.notna(e) and str(e).strip())
-        bday_msg = get_birthday_message(w_df, "B-day")
-        body = (
-            f"{bday_msg}Hello everyone,\n\n"
-            f"Below are the current rosters (subject to change) for the upcoming game.\n\n"
-            f"{format_team_list(tb, 'WHITE TEAM')}\n"
-            f"{format_team_list(ta, 'RED TEAM')}\n"
-            f"Keep your sticks on the ice!"
-        )
-        st.text_area("Email Draft", value=body, height=300)
-        subj = urllib.parse.quote(f"Bendo Hockey Lineups - {sel_day}")
-        s_body = urllib.parse.quote(body)
-        s_bcc = urllib.parse.quote(bcc)
+    if not is_lineup_locked_in:
+        st.caption("📧 Tap **🔒 Lock In the Line-ups** above to lock these teams in and generate the Email Draft.")
+    else:
+        all_p = pd.concat([ta, tb])
+        if not all_p.empty:
+            bcc = ",".join(e for e in all_p["Email"].unique() if pd.notna(e) and str(e).strip())
+            bday_msg = get_birthday_message(w_df, "B-day")
 
-        b1, b2, b3 = st.columns([1.22, 1.22, 0.86])
-        b1.markdown(
-            f'<a class="email-action-btn email-btn-ios" href="googlegmail:///co?bcc={s_bcc}&subject={subj}&body={s_body}">🍎 iOS Gmail</a>',
-            unsafe_allow_html=True,
-        )
-        b2.markdown(
-            f'<a class="email-action-btn email-btn-default" href="mailto:?bcc={s_bcc}&subject={subj}&body={s_body}">📱 Default App</a>',
-            unsafe_allow_html=True,
-        )
-        b3.markdown(
-            f'<a class="email-action-btn email-btn-web" href="https://mail.google.com/mail/?view=cm&fs=1&bcc={s_bcc}&su={subj}&body={s_body}" target="_blank" rel="noopener noreferrer">💻 Web Gmail</a>',
-            unsafe_allow_html=True,
-        )
+            not_avail_df = w_df[w_df[sel_day] != True].copy()
+            not_avail_names = [
+                str(nm).strip()
+                for nm in not_avail_df["Full Name"].tolist()
+                if pd.notna(nm) and str(nm).strip() and str(nm).strip().lower() != "nan"
+            ]
+            if not_avail_names:
+                not_in_lines = "\n".join(f"- {nm}" for nm in not_avail_names)
+                not_in_section = f"Not in Line-up:\n{not_in_lines}\n\n"
+            else:
+                not_in_section = ""
+
+            body = (
+                f"{bday_msg}Hello everyone,\n\n"
+                f"Below are the current rosters (subject to change) for the upcoming game.\n\n"
+                f"{format_team_list(tb, 'WHITE TEAM')}\n"
+                f"{format_team_list(ta, 'RED TEAM')}\n"
+                f"{not_in_section}"
+                f"{get_signoff_phrase(saved_state)}"
+            )
+            st.text_area("Email Draft", value=body, height=340)
+            subj = urllib.parse.quote(f"Bendo Hockey Lineups - {sel_day}")
+            s_body = urllib.parse.quote(body)
+            s_bcc = urllib.parse.quote(bcc)
+
+            b1, b2, b3 = st.columns([1.22, 1.22, 0.86])
+            b1.markdown(
+                f'<a class="email-action-btn email-btn-ios" href="googlegmail:///co?bcc={s_bcc}&subject={subj}&body={s_body}">🍎 iOS Gmail</a>',
+                unsafe_allow_html=True,
+            )
+            b2.markdown(
+                f'<a class="email-action-btn email-btn-default" href="mailto:?bcc={s_bcc}&subject={subj}&body={s_body}">📱 Default App</a>',
+                unsafe_allow_html=True,
+            )
+            b3.markdown(
+                f'<a class="email-action-btn email-btn-web" href="https://mail.google.com/mail/?view=cm&fs=1&bcc={s_bcc}&su={subj}&body={s_body}" target="_blank" rel="noopener noreferrer">💻 Web Gmail</a>',
+                unsafe_allow_html=True,
+            )
