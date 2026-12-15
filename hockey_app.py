@@ -1185,42 +1185,13 @@ def build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=0):
 
 # --- DISPLAY & EMAIL FORMATTERS ---
 def style_spare_rows(df, disp_cols):
-    if df.empty:
+    if df.empty or "Reg / Spare" not in df.columns:
         return df[disp_cols]
-
-    has_reg = "Reg / Spare" in df.columns
-    has_days = "Days" in df.columns
-
-    def _row_styles(row):
-        is_spare = (
-            has_reg
-            and str(df.loc[row.name, "Reg / Spare"]).strip().upper().startswith("S")
-        )
-        days_val = (
-            str(df.loc[row.name, "Days"]).strip().upper()
-            if has_days
-            else ""
-        )
-        if days_val == "NAN":
-            days_val = ""
-        has_assigned_day = ("M" in days_val) or ("W" in days_val)
-
-        base_style = "background-color: #EFEFEF; color: #333333" if is_spare else ""
-        green_day_style = "background-color: #BBF7D0; color: #14532D; font-weight: 700"
-        green_name_style = "background-color: #DCFCE7; color: #14532D"
-
-        styles = []
-        for col in disp_cols:
-            col_l = str(col).strip().lower()
-            if col_l == "days" and has_assigned_day:
-                styles.append(green_day_style)
-            elif col_l == "full name" and has_assigned_day and not is_spare:
-                styles.append(green_name_style)
-            else:
-                styles.append(base_style)
-        return styles
-
-    return df[disp_cols].style.apply(_row_styles, axis=1)
+    is_spare = df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper().str.startswith("S")
+    return df[disp_cols].style.apply(
+        lambda row: ["background-color: #EFEFEF; color: #333333"] * len(row) if is_spare.loc[row.name] else [""] * len(row),
+        axis=1,
+    )
 
 
 SIGN_OFF_PHRASES = [
@@ -1500,7 +1471,7 @@ if st.session_state.active_view == "summary":
     for day in valid_sheets:
         cfg[day] = st.column_config.CheckboxColumn(day, default=False, width="small")
 
-    st.caption("🟩 Green-highlighted **Days** (`M` = Monday, `W` = Wednesday, `MW` = Both) show which days each player normally plays.")
+    st.caption("🟩 Green **Monday** / **Wednesday** checkbox boxes indicate each player's scheduled days (`M`, `W`, or `MW`).")
     h_sum = min((len(st.session_state.summary_df) + 1) * 35 + 3, 560)
     edited = st.data_editor(
         style_spare_rows(st.session_state.summary_df, disp_cols),
@@ -1512,34 +1483,107 @@ if st.session_state.active_view == "summary":
         key="attendance_editor",
     )
 
-    # Block header clicks/taps so column sorting stays disabled without idle polling
+    # Build lookup of each player's scheduled days (M / W / MW) to tint their Monday & Wednesday checkbox cells green
+    day_elig_map = {}
+    for _, _r in st.session_state.summary_df.iterrows():
+        _nm = str(_r.get("Full Name", "")).strip()
+        _dv = str(_r.get("Days", "")).strip().upper()
+        if _dv == "NAN":
+            _dv = ""
+        if _nm:
+            day_elig_map[_nm] = {"mon": ("M" in _dv), "wed": ("W" in _dv)}
+    day_elig_json = json.dumps(day_elig_map)
+
+    # Block header clicks/taps & tint Monday/Wednesday checkbox cells green based on Days (M, W, MW)
     components.html(
-        """
+        f"""
         <script>
-        (function() {
-            const doc = window.parent.document;
-            function attachGuard() {
+        (function() {{
+            const win = window.parent;
+            const doc = win.document;
+            win.__hockeyDayElig = {day_elig_json};
+
+            if (!win.__hockeyFillRectPatched && win.CanvasRenderingContext2D) {{
+                win.__hockeyFillRectPatched = true;
+                const origFillRect = win.CanvasRenderingContext2D.prototype.fillRect;
+                win.CanvasRenderingContext2D.prototype.fillRect = function(x, y, w, h) {{
+                    origFillRect.call(this, x, y, w, h);
+                    try {{
+                        const canvas = this.canvas;
+                        if (!canvas || !canvas.closest || !canvas.closest('.st-key-attendance_editor')) return;
+                        if (h < 26 || h > 46 || w < 36 || w > 180 || y < 30) return;
+
+                        const eligMap = win.__hockeyDayElig || {{}};
+                        const wrap = canvas.closest('.st-key-attendance_editor');
+                        const gridTable = wrap.querySelector('table');
+                        if (!gridTable) return;
+
+                        const cRect = canvas.getBoundingClientRect();
+                        const cellCenterX = cRect.left + x + w * 0.5;
+                        const cellCenterY = cRect.top + y + h * 0.5;
+
+                        const ths = gridTable.querySelectorAll('thead th, tr:first-child th');
+                        let targetDay = null;
+                        for (let i = 0; i < ths.length; i++) {{
+                            const r = ths[i].getBoundingClientRect();
+                            if (r.width > 0 && cellCenterX >= r.left && cellCenterX <= r.right) {{
+                                const txt = (ths[i].innerText || ths[i].textContent || '').trim().toLowerCase();
+                                if (txt === 'monday') targetDay = 'mon';
+                                else if (txt === 'wednesday') targetDay = 'wed';
+                                break;
+                            }}
+                        }}
+                        if (!targetDay) return;
+
+                        const trs = gridTable.querySelectorAll('tbody tr');
+                        let matchedName = null;
+                        for (let j = 0; j < trs.length; j++) {{
+                            const rr = trs[j].getBoundingClientRect();
+                            if (rr.height > 0 && cellCenterY >= rr.top && cellCenterY <= rr.bottom) {{
+                                const firstCell = trs[j].querySelector('td, th');
+                                if (firstCell) {{
+                                    matchedName = (firstCell.innerText || firstCell.textContent || '').trim();
+                                }}
+                                break;
+                            }}
+                        }}
+                        if (!matchedName || !eligMap[matchedName] || !eligMap[matchedName][targetDay]) return;
+
+                        const prevFill = this.fillStyle;
+                        this.fillStyle = 'rgba(34, 197, 94, 0.28)';
+                        origFillRect.call(this, x + 1, y + 1, w - 2, h - 2);
+                        this.fillStyle = prevFill;
+                    }} catch (err) {{}}
+                }};
+            }}
+
+            function attachGuard() {{
                 const wrap = doc.querySelector('.st-key-attendance_editor');
-                if (!wrap || wrap.dataset.sortLocked) return;
+                if (!wrap) return;
+                const cvs = wrap.querySelector('canvas');
+                if (cvs) {{
+                    cvs.dispatchEvent(new MouseEvent('mousemove', {{ bubbles: true, clientX: -1, clientY: -1 }}));
+                }}
+                if (wrap.dataset.sortLocked) return;
                 wrap.dataset.sortLocked = '1';
-                const blockHeader = function(e) {
-                    if (e.target && e.target.closest('[data-testid="stElementToolbar"], button, [role="menu"], [role="menuitem"]')) {
+                const blockHeader = function(e) {{
+                    if (e.target && e.target.closest('[data-testid="stElementToolbar"], button, [role="menu"], [role="menuitem"]')) {{
                         return;
-                    }
+                    }}
                     const rect = wrap.getBoundingClientRect();
                     const y = (e.touches && e.touches[0]) ? e.touches[0].clientY : e.clientY;
-                    if (y !== undefined && (y - rect.top) <= 37) {
+                    if (y !== undefined && (y - rect.top) <= 37) {{
                         e.stopImmediatePropagation();
                         e.preventDefault();
-                    }
-                };
+                    }}
+                }};
                 ['mousedown', 'mouseup', 'click', 'pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach(
                     evt => wrap.addEventListener(evt, blockHeader, true)
                 );
-            }
+            }}
             attachGuard();
-            new MutationObserver(attachGuard).observe(doc.body, { childList: true, subtree: true });
-        })();
+            new MutationObserver(attachGuard).observe(doc.body, {{ childList: true, subtree: true }});
+        }})();
         </script>
         """,
         height=0,
