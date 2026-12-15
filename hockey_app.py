@@ -50,10 +50,13 @@ st.markdown(
     [data-testid="stToolbar"],
     #MainMenu,
     [data-testid="stStatusWidget"],
-    [data-testid="stDecoration"],
-    header[data-testid="stHeader"] {
+    [data-testid="stDecoration"] {
         display: none !important;
         visibility: hidden !important;
+    }
+    header[data-testid="stHeader"] {
+        background: transparent !important;
+        pointer-events: none !important;
     }
 
     /* Base button sizing & typography */
@@ -1182,13 +1185,42 @@ def build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=0):
 
 # --- DISPLAY & EMAIL FORMATTERS ---
 def style_spare_rows(df, disp_cols):
-    if df.empty or "Reg / Spare" not in df.columns:
+    if df.empty:
         return df[disp_cols]
-    is_spare = df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper().str.startswith("S")
-    return df[disp_cols].style.apply(
-        lambda row: ["background-color: #EFEFEF; color: #333333"] * len(row) if is_spare.loc[row.name] else [""] * len(row),
-        axis=1,
-    )
+
+    has_reg = "Reg / Spare" in df.columns
+    has_days = "Days" in df.columns
+
+    def _row_styles(row):
+        is_spare = (
+            has_reg
+            and str(df.loc[row.name, "Reg / Spare"]).strip().upper().startswith("S")
+        )
+        days_val = (
+            str(df.loc[row.name, "Days"]).strip().upper()
+            if has_days
+            else ""
+        )
+        if days_val == "NAN":
+            days_val = ""
+        has_assigned_day = ("M" in days_val) or ("W" in days_val)
+
+        base_style = "background-color: #EFEFEF; color: #333333" if is_spare else ""
+        green_day_style = "background-color: #BBF7D0; color: #14532D; font-weight: 700"
+        green_name_style = "background-color: #DCFCE7; color: #14532D"
+
+        styles = []
+        for col in disp_cols:
+            col_l = str(col).strip().lower()
+            if col_l == "days" and has_assigned_day:
+                styles.append(green_day_style)
+            elif col_l == "full name" and has_assigned_day and not is_spare:
+                styles.append(green_name_style)
+            else:
+                styles.append(base_style)
+        return styles
+
+    return df[disp_cols].style.apply(_row_styles, axis=1)
 
 
 SIGN_OFF_PHRASES = [
@@ -1344,10 +1376,6 @@ def build_rosters_grid_html(df_red, df_white, is_prev=False):
     return f'<div class="rosters-grid">{red_html}{white_html}</div>'
 
 
-def _set_state_val(key, val):
-    st.session_state[key] = val
-
-
 def render_day_selector_buttons(valid_sheets, state_key, key_prefix):
     selected = st.session_state.get(state_key, valid_sheets[0])
     if selected not in valid_sheets:
@@ -1357,14 +1385,14 @@ def render_day_selector_buttons(valid_sheets, state_key, key_prefix):
     for idx, day_opt in enumerate(valid_sheets):
         with cols[idx]:
             is_sel = selected == day_opt
-            st.button(
+            if st.button(
                 f"✅ {day_opt}" if is_sel else day_opt,
                 type="primary" if is_sel else "secondary",
                 use_container_width=True,
                 key=f"{key_prefix}_{idx}",
-                on_click=_set_state_val,
-                args=(state_key, day_opt),
-            )
+            ):
+                st.session_state[state_key] = day_opt
+                st.rerun()
     return st.session_state.get(state_key, selected)
 
 
@@ -1420,23 +1448,23 @@ if st.session_state.get("sig") != sig or "summary_df" not in st.session_state:
 # Top Navigation Buttons (Emerald Green & Royal Blue side-by-side)
 nav_c1, nav_c2 = st.columns(2)
 with nav_c1:
-    st.button(
+    if st.button(
         "📋 Weekly Availability Summary",
         type="primary" if st.session_state.active_view == "summary" else "secondary",
         use_container_width=True,
         key="nav_btn_summary",
-        on_click=_set_state_val,
-        args=("active_view", "summary"),
-    )
+    ):
+        st.session_state.active_view = "summary"
+        st.rerun()
 with nav_c2:
-    st.button(
+    if st.button(
         "🏒 Generate Day Lineups",
         type="primary" if st.session_state.active_view == "lineups" else "secondary",
         use_container_width=True,
         key="nav_btn_lineups",
-        on_click=_set_state_val,
-        args=("active_view", "lineups"),
-    )
+    ):
+        st.session_state.active_view = "lineups"
+        st.rerun()
 
 st.divider()
 
@@ -1472,6 +1500,7 @@ if st.session_state.active_view == "summary":
     for day in valid_sheets:
         cfg[day] = st.column_config.CheckboxColumn(day, default=False, width="small")
 
+    st.caption("🟩 Green-highlighted **Days** (`M` = Monday, `W` = Wednesday, `MW` = Both) show which days each player normally plays.")
     h_sum = min((len(st.session_state.summary_df) + 1) * 35 + 3, 560)
     edited = st.data_editor(
         style_spare_rows(st.session_state.summary_df, disp_cols),
