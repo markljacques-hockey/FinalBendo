@@ -1589,10 +1589,23 @@ if st.session_state.active_view == "summary":
     reg_series = st.session_state.summary_df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper()
     is_spare_mask = reg_series.str.startswith("S") & (~reg_series.apply(is_ir_status))
     has_phone_mask = st.session_state.summary_df["Phone"].apply(lambda p: normalize_e164_phone(p) != "")
-    spare_players = st.session_state.summary_df[is_spare_mask & has_phone_mask].reset_index(drop=True)
+
+    def _plays_selected_sms_day(days_raw):
+        dv = "" if pd.isna(days_raw) else str(days_raw).strip().upper()
+        if not dv or dv == "NAN":
+            return True
+        dl = sms_day.strip().lower()
+        if "monday" in dl:
+            return "M" in dv
+        if "wednesday" in dl:
+            return "W" in dv
+        return True
+
+    day_spare_mask = st.session_state.summary_df["Days"].apply(_plays_selected_sms_day)
+    spare_players = st.session_state.summary_df[is_spare_mask & has_phone_mask & day_spare_mask].reset_index(drop=True)
 
     if not spare_players.empty:
-        st.caption(f"Tap 💬 Text (pre-fills {sms_day} invite) or 📞 Call for any Spare:")
+        st.caption(f"Showing {sms_day} spares — tap 💬 Text (pre-fills {sms_day} invite) or 📞 Call:")
         rows_html = ['<div class="spare-list-wrap">']
         for _, pr in spare_players.iterrows():
             nm = str(pr["Full Name"]).strip()
