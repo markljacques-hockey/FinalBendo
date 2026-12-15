@@ -1511,18 +1511,27 @@ if st.session_state.active_view == "summary":
                     try {{
                         const canvas = this.canvas;
                         if (!canvas || !canvas.closest || !canvas.closest('.st-key-attendance_editor')) return;
-                        if (h < 26 || h > 46 || w < 36 || w > 180 || y < 30) return;
+
+                        const dpr = win.devicePixelRatio || 1;
+                        const tr = this.getTransform ? this.getTransform() : {{ a: dpr, d: dpr, e: 0, f: 0 }};
+                        const scaleX = tr.a || dpr;
+                        const scaleY = tr.d || dpr;
+                        const cssX = (tr.e + x * scaleX) / dpr;
+                        const cssY = (tr.f + y * scaleY) / dpr;
+                        const cssW = (w * scaleX) / dpr;
+                        const cssH = (h * scaleY) / dpr;
+
+                        // Match full data-cell background fills (height ~35px, width 40..170px, below 37px header)
+                        if (cssH < 28 || cssH > 44 || cssW < 38 || cssW > 175 || cssY < 32) return;
 
                         const eligMap = win.__hockeyDayElig || {{}};
                         const wrap = canvas.closest('.st-key-attendance_editor');
-                        const gridTable = wrap.querySelector('table');
-                        if (!gridTable) return;
-
                         const cRect = canvas.getBoundingClientRect();
-                        const cellCenterX = cRect.left + x + w * 0.5;
-                        const cellCenterY = cRect.top + y + h * 0.5;
+                        const cellCenterX = cRect.left + cssX + cssW * 0.5;
+                        const cellCenterY = cRect.top + cssY + cssH * 0.5;
 
-                        const ths = gridTable.querySelectorAll('thead th, tr:first-child th');
+                        // Find column header ("Monday" or "Wednesday") covering cellCenterX
+                        const ths = wrap.querySelectorAll('th, [role="columnheader"]');
                         let targetDay = null;
                         for (let i = 0; i < ths.length; i++) {{
                             const r = ths[i].getBoundingClientRect();
@@ -1535,12 +1544,13 @@ if st.session_state.active_view == "summary":
                         }}
                         if (!targetDay) return;
 
-                        const trs = gridTable.querySelectorAll('tbody tr');
+                        // Find data row covering cellCenterY and read Player Name from its first cell
+                        const trs = wrap.querySelectorAll('tbody tr, [role="row"]');
                         let matchedName = null;
                         for (let j = 0; j < trs.length; j++) {{
                             const rr = trs[j].getBoundingClientRect();
-                            if (rr.height > 0 && cellCenterY >= rr.top && cellCenterY <= rr.bottom) {{
-                                const firstCell = trs[j].querySelector('td, th');
+                            if (rr.height > 0 && rr.top >= (cRect.top + 30) && cellCenterY >= rr.top && cellCenterY <= rr.bottom) {{
+                                const firstCell = trs[j].querySelector('td, th, [role="gridcell"]');
                                 if (firstCell) {{
                                     matchedName = (firstCell.innerText || firstCell.textContent || '').trim();
                                 }}
@@ -1550,7 +1560,7 @@ if st.session_state.active_view == "summary":
                         if (!matchedName || !eligMap[matchedName] || !eligMap[matchedName][targetDay]) return;
 
                         const prevFill = this.fillStyle;
-                        this.fillStyle = 'rgba(34, 197, 94, 0.28)';
+                        this.fillStyle = 'rgba(34, 197, 94, 0.34)';
                         origFillRect.call(this, x + 1, y + 1, w - 2, h - 2);
                         this.fillStyle = prevFill;
                     }} catch (err) {{}}
@@ -1562,7 +1572,10 @@ if st.session_state.active_view == "summary":
                 if (!wrap) return;
                 const cvs = wrap.querySelector('canvas');
                 if (cvs) {{
-                    cvs.dispatchEvent(new MouseEvent('mousemove', {{ bubbles: true, clientX: -1, clientY: -1 }}));
+                    // Trigger a canvas repaint once accessibility grid is mounted
+                    setTimeout(() => {{
+                        cvs.dispatchEvent(new MouseEvent('mousemove', {{ bubbles: true, clientX: -1, clientY: -1 }}));
+                    }}, 120);
                 }}
                 if (wrap.dataset.sortLocked) return;
                 wrap.dataset.sortLocked = '1';
