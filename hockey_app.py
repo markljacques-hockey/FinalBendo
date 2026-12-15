@@ -408,80 +408,10 @@ st.markdown(
         color: #222222 !important;
     }
     .st-key-attendance_editor {
-        margin-top: 12px !important;
+        margin-top: 34px !important;
     }
     .st-key-attendance_editor [data-testid="stDataFrameResizable"] canvas {
         touch-action: pan-x pan-y;
-    }
-
-    /* Native 1-tap Attendance Check-in Grid (keeps Player Name + Monday + Wednesday side-by-side on iPhone & Desktop) */
-    div[data-testid="stHorizontalBlock"]:has(.att-hdr-row),
-    div[data-testid="stHorizontalBlock"]:has(.att-player-cell) {
-        display: flex !important;
-        flex-direction: row !important;
-        flex-wrap: nowrap !important;
-        align-items: center !important;
-        gap: 6px !important;
-        margin-bottom: 2px !important;
-    }
-    div[data-testid="stHorizontalBlock"]:has(.att-hdr-row) > div[data-testid="stColumn"]:nth-child(1),
-    div[data-testid="stHorizontalBlock"]:has(.att-player-cell) > div[data-testid="stColumn"]:nth-child(1) {
-        flex: 2.2 1 0 !important;
-        min-width: 0 !important;
-    }
-    div[data-testid="stHorizontalBlock"]:has(.att-hdr-row) > div[data-testid="stColumn"]:nth-child(n+2),
-    div[data-testid="stHorizontalBlock"]:has(.att-player-cell) > div[data-testid="stColumn"]:nth-child(n+2) {
-        flex: 1 1 0 !important;
-        min-width: 0 !important;
-        display: flex !important;
-        justify-content: center !important;
-    }
-    .att-hdr-row {
-        font-size: 0.82rem;
-        font-weight: 800;
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-        opacity: 0.85;
-        padding: 4px 6px;
-        border-bottom: 2px solid rgba(148, 163, 184, 0.4);
-    }
-    .att-hdr-day {
-        text-align: center;
-    }
-    .att-player-cell {
-        font-size: 0.94rem;
-        font-weight: 700;
-        padding: 6px 8px;
-        border-radius: 8px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        line-height: 1.25;
-    }
-    .att-player-spare {
-        background-color: #EFEFEF;
-        color: #222222;
-    }
-    .att-days-badge {
-        font-size: 0.74rem;
-        font-weight: 700;
-        opacity: 0.72;
-        margin-left: 5px;
-    }
-    div[class*="st-key-att_chk_"] {
-        display: flex !important;
-        justify-content: center !important;
-        align-items: center !important;
-    }
-    div[class*="st-key-att_chk_"] label {
-        margin: 0 !important;
-        padding: 4px !important;
-        justify-content: center !important;
-    }
-    div[class*="st-key-att_chk_"] label > div:first-child {
-        width: 24px !important;
-        height: 24px !important;
-        border-radius: 6px !important;
     }
 
     /* Direct Spares Quick Text / Call List (no dropdown) */
@@ -1520,83 +1450,8 @@ if st.session_state.active_view == "summary":
     ) + "</div>"
     st.markdown(cards_html, unsafe_allow_html=True)
 
-    st.caption("🟩 Green checkbox boxes show each player's scheduled days (`M` = Monday, `W` = Wednesday, `MW` = Both). Tap any box to check in or out:")
-
-    # Inject dynamic CSS targeting the exact widget keys for each player's scheduled Monday / Wednesday checkboxes
-    elig_css_rules = []
-    for _idx, _r in st.session_state.summary_df.iterrows():
-        _dv = str(_r.get("Days", "")).strip().upper()
-        if _dv == "NAN":
-            _dv = ""
-        for _day in valid_sheets:
-            _dl = _day.strip().lower()
-            _is_sched = ("M" in _dv and _dl == "monday") or ("W" in _dv and _dl == "wednesday")
-            if _is_sched:
-                _k = f"att_chk_{_idx}_{_dl}"
-                elig_css_rules.append(
-                    f'.st-key-{_k} label > div:first-child {{'
-                    f'background-color: #bbf7d0 !important;'
-                    f'border: 2.5px solid #16a34a !important;'
-                    f'box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.22) !important;'
-                    f'}}'
-                    f'.st-key-{_k} input:checked + div, '
-                    f'.st-key-{_k} label:has(input:checked) > div:first-child {{'
-                    f'background-color: #16a34a !important;'
-                    f'border-color: #15803d !important;'
-                    f'}}'
-                )
-    if elig_css_rules:
-        st.markdown(f"<style>{''.join(elig_css_rules)}</style>", unsafe_allow_html=True)
-
-    # Header row for the 1-tap attendance check-in grid
-    hdr_cols = st.columns([2.2] + [1.0] * len(valid_sheets))
-    with hdr_cols[0]:
-        st.markdown('<div class="att-hdr-row">Player</div>', unsafe_allow_html=True)
-    for _d_i, _day in enumerate(valid_sheets):
-        with hdr_cols[_d_i + 1]:
-            st.markdown(f'<div class="att-hdr-row att-hdr-day">{_day}</div>', unsafe_allow_html=True)
-
-    quick_avail_changed = False
-    with st.container(height=480, border=True):
-        for _idx, _r in st.session_state.summary_df.iterrows():
-            _nm = str(_r.get("Full Name", "")).strip()
-            _reg = str(_r.get("Reg / Spare", "")).strip().upper()
-            _dv = str(_r.get("Days", "")).strip().upper()
-            if _dv == "NAN":
-                _dv = ""
-            _is_spare = _reg.startswith("S")
-            _cell_cls = "att-player-cell att-player-spare" if _is_spare else "att-player-cell"
-            _badge = f'<span class="att-days-badge">({_dv})</span>' if _dv else ""
-
-            row_cols = st.columns([2.2] + [1.0] * len(valid_sheets))
-            with row_cols[0]:
-                st.markdown(f'<div class="{_cell_cls}">{_nm}{_badge}</div>', unsafe_allow_html=True)
-            for _d_i, _day in enumerate(valid_sheets):
-                _dl = _day.strip().lower()
-                _cur_val = bool(_r.get(_day, False))
-                with row_cols[_d_i + 1]:
-                    _new_val = st.checkbox(
-                        f"{_nm} {_day}",
-                        value=_cur_val,
-                        key=f"att_chk_{_idx}_{_dl}",
-                        label_visibility="collapsed",
-                    )
-                    if bool(_new_val) != _cur_val:
-                        st.session_state.summary_df.at[_idx, _day] = bool(_new_val)
-                        quick_avail_changed = True
-
-    if quick_avail_changed:
-        with st.spinner("Auto-saving to Google Sheets..."):
-            ok, msg = save_changes_to_google_sheet(sheet_url.strip(), st.session_state.summary_df, valid_sheets, master_name=master_name)
-        if ok:
-            load_google_sheet_data.clear()
-            st.session_state["last_auto_sync"] = ("ok", f"✅ Auto-saved ({local_now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
-        else:
-            st.session_state["last_auto_sync"] = ("err", f"❌ Auto-save failed: {msg}")
-        st.rerun()
-
     disp_cols = ["Full Name", "Reg / Spare", "Days"] + valid_sheets + ["Phone", "1st Choice", "2nd Choice", "Score", "Notes"]
-    default_visible_cols = [c for c in disp_cols if c not in ("Score", "Reg / Spare") and c not in valid_sheets]
+    default_visible_cols = [c for c in disp_cols if c not in ("Score", "Reg / Spare")]
     cfg = {
         "Full Name": st.column_config.TextColumn("Player Name", disabled=True, pinned=True, width=148),
         "Reg / Spare": st.column_config.TextColumn(
@@ -1616,54 +1471,87 @@ if st.session_state.active_view == "summary":
     for day in valid_sheets:
         cfg[day] = st.column_config.CheckboxColumn(day, default=False, width="small")
 
-    with st.expander("✏️ Edit Master Roster Details (Days, Phone, Position, Score, Notes)", expanded=False):
-        h_sum = min((len(st.session_state.summary_df) + 1) * 35 + 3, 520)
-        edited = st.data_editor(
-            style_spare_rows(st.session_state.summary_df, disp_cols),
-            column_config=cfg,
-            column_order=default_visible_cols,
-            hide_index=True,
-            use_container_width=True,
-            height=h_sum,
-            key="attendance_editor",
+    h_sum = min((len(st.session_state.summary_df) + 1) * 35 + 3, 560)
+    edited = st.data_editor(
+        style_spare_rows(st.session_state.summary_df, disp_cols),
+        column_config=cfg,
+        column_order=default_visible_cols,
+        hide_index=True,
+        use_container_width=True,
+        height=h_sum,
+        key="attendance_editor",
+    )
+
+    # Block header clicks/taps so column sorting stays disabled without idle polling
+    components.html(
+        """
+        <script>
+        (function() {
+            const doc = window.parent.document;
+            function attachGuard() {
+                const wrap = doc.querySelector('.st-key-attendance_editor');
+                if (!wrap || wrap.dataset.sortLocked) return;
+                wrap.dataset.sortLocked = '1';
+                const blockHeader = function(e) {
+                    if (e.target && e.target.closest('[data-testid="stElementToolbar"], button, [role="menu"], [role="menuitem"]')) {
+                        return;
+                    }
+                    const rect = wrap.getBoundingClientRect();
+                    const y = (e.touches && e.touches[0]) ? e.touches[0].clientY : e.clientY;
+                    if (y !== undefined && (y - rect.top) <= 37) {
+                        e.stopImmediatePropagation();
+                        e.preventDefault();
+                    }
+                };
+                ['mousedown', 'mouseup', 'click', 'pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach(
+                    evt => wrap.addEventListener(evt, blockHeader, true)
+                );
+            }
+            attachGuard();
+            new MutationObserver(attachGuard).observe(doc.body, { childList: true, subtree: true });
+        })();
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+    def _norm_series(s, col_name):
+        if col_name in valid_sheets:
+            return s.fillna(False).astype(bool).tolist()
+        if col_name == "Score":
+            return pd.to_numeric(s, errors="coerce").fillna(0.0).round(2).tolist()
+        return s.fillna("").astype(str).str.strip().tolist()
+
+    has_table_changes = False
+    for col in disp_cols:
+        if col not in edited.columns:
+            continue
+        if _norm_series(st.session_state.summary_df[col], col) != _norm_series(edited[col], col):
+            has_table_changes = True
+        st.session_state.summary_df[col] = edited[col]
+
+    if has_table_changes:
+        st.session_state.summary_df["Reg / Spare"] = (
+            st.session_state.summary_df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper()
         )
-
-        def _norm_series(s, col_name):
-            if col_name in valid_sheets:
-                return s.fillna(False).astype(bool).tolist()
-            if col_name == "Score":
-                return pd.to_numeric(s, errors="coerce").fillna(0.0).round(2).tolist()
-            return s.fillna("").astype(str).str.strip().tolist()
-
-        has_table_changes = False
-        for col in disp_cols:
-            if col not in edited.columns:
-                continue
-            if _norm_series(st.session_state.summary_df[col], col) != _norm_series(edited[col], col):
-                has_table_changes = True
-            st.session_state.summary_df[col] = edited[col]
-
-        if has_table_changes:
-            st.session_state.summary_df["Reg / Spare"] = (
-                st.session_state.summary_df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper()
-            )
-            st.session_state.summary_df["Sort_R"] = st.session_state.summary_df["Reg / Spare"].apply(status_rank_val)
-            st.session_state.summary_df["Sort_First"] = st.session_state.summary_df["Full Name"].apply(
-                lambda n: str(n).strip().lower()
-            )
-            st.session_state.summary_df = (
-                st.session_state.summary_df.sort_values(by=["Sort_R", "Sort_First"], kind="mergesort")
-                .drop(columns=["Sort_R", "Sort_First"])
-                .reset_index(drop=True)
-            )
-            with st.spinner("Auto-saving to Google Sheets..."):
-                ok, msg = save_changes_to_google_sheet(sheet_url.strip(), st.session_state.summary_df, valid_sheets, master_name=master_name)
-            if ok:
-                load_google_sheet_data.clear()
-                st.session_state["last_auto_sync"] = ("ok", f"✅ Auto-saved ({local_now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
-            else:
-                st.session_state["last_auto_sync"] = ("err", f"❌ Auto-save failed: {msg}")
-            st.rerun()
+        st.session_state.summary_df["Sort_R"] = st.session_state.summary_df["Reg / Spare"].apply(status_rank_val)
+        st.session_state.summary_df["Sort_First"] = st.session_state.summary_df["Full Name"].apply(
+            lambda n: str(n).strip().lower()
+        )
+        st.session_state.summary_df = (
+            st.session_state.summary_df.sort_values(by=["Sort_R", "Sort_First"], kind="mergesort")
+            .drop(columns=["Sort_R", "Sort_First"])
+            .reset_index(drop=True)
+        )
+        with st.spinner("Auto-saving to Google Sheets..."):
+            ok, msg = save_changes_to_google_sheet(sheet_url.strip(), st.session_state.summary_df, valid_sheets, master_name=master_name)
+        if ok:
+            load_google_sheet_data.clear()
+            st.session_state["last_auto_sync"] = ("ok", f"✅ Auto-saved ({local_now().strftime('%I:%M:%S %p').lstrip('0')}): {msg}")
+        else:
+            st.session_state["last_auto_sync"] = ("err", f"❌ Auto-save failed: {msg}")
+        st.rerun()
 
     sync_state = st.session_state.get("last_auto_sync")
     if sync_state:
@@ -1672,7 +1560,7 @@ if st.session_state.active_view == "summary":
         else:
             st.error(sync_state[1])
     else:
-        st.caption("🔄 Auto-sync active — any checkbox or roster edit saves directly to Google Sheets.")
+        st.caption("🔄 Auto-sync active — any table edit saves directly to Google Sheets.")
 
     if st.button("💾 Sync Availability to Google Sheet Now", type="secondary", use_container_width=True, key="manual_sync_now_btn"):
         with st.spinner("Syncing to Google Sheets..."):
