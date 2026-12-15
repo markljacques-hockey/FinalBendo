@@ -1494,7 +1494,7 @@ if st.session_state.active_view == "summary":
             day_elig_map[_nm] = {"mon": ("M" in _dv), "wed": ("W" in _dv)}
     day_elig_json = json.dumps(day_elig_map)
 
-    # Block header clicks/taps & tint Monday/Wednesday checkbox cells green based on Days (M, W, MW)
+    # Block header clicks/taps & tint Monday/Wednesday checkbox boxes green based on Days (M, W, MW)
     components.html(
         f"""
         <script>
@@ -1502,69 +1502,137 @@ if st.session_state.active_view == "summary":
             const win = window.parent;
             const doc = win.document;
             win.__hockeyDayElig = {day_elig_json};
+            win.__hockeyGridState = win.__hockeyGridState || {{
+                monX: null,
+                wedX: null,
+                rows: []
+            }};
 
-            if (!win.__hockeyFillRectPatched && win.CanvasRenderingContext2D) {{
-                win.__hockeyFillRectPatched = true;
-                const origFillRect = win.CanvasRenderingContext2D.prototype.fillRect;
-                win.CanvasRenderingContext2D.prototype.fillRect = function(x, y, w, h) {{
-                    origFillRect.call(this, x, y, w, h);
+            function getCssBox(ctx, x, y, w, h) {{
+                const dpr = win.devicePixelRatio || 1;
+                const tr = ctx.getTransform ? ctx.getTransform() : {{ a: dpr, d: dpr, e: 0, f: 0 }};
+                const sx = tr.a || dpr;
+                const sy = tr.d || dpr;
+                return {{
+                    x: (tr.e + x * sx) / dpr,
+                    y: (tr.f + y * sy) / dpr,
+                    w: (w * sx) / dpr,
+                    h: (h * sy) / dpr
+                }};
+            }}
+
+            function tintGreenCheckbox(ctx, x, y, w, h) {{
+                try {{
+                    const canvas = ctx.canvas;
+                    if (!canvas || !canvas.closest || !canvas.closest('.st-key-attendance_editor')) return;
+                    const box = getCssBox(ctx, x, y, w, h);
+                    // Match the ~16-20px checkbox square drawn inside each Monday/Wednesday cell
+                    if (box.w < 12 || box.w > 26 || box.h < 12 || box.h > 26 || box.y < 34) return;
+
+                    const st = win.__hockeyGridState;
+                    const cx = box.x + box.w * 0.5;
+                    const cy = box.y + box.h * 0.5;
+
+                    let targetDay = null;
+                    if (st.monX !== null && Math.abs(cx - st.monX) <= 44) targetDay = 'mon';
+                    else if (st.wedX !== null && Math.abs(cx - st.wedX) <= 48) targetDay = 'wed';
+                    if (!targetDay) return;
+
+                    let matchedRow = null;
+                    let bestDist = 20;
+                    for (let i = 0; i < st.rows.length; i++) {{
+                        const d = Math.abs(cy - st.rows[i].y);
+                        if (d < bestDist) {{
+                            bestDist = d;
+                            matchedRow = st.rows[i];
+                        }}
+                    }}
+                    if (!matchedRow || !matchedRow[targetDay]) return;
+
+                    const origFillRect = win.__hockeyOrigFillRect || ctx.fillRect;
+                    const origStrokeRect = win.__hockeyOrigStrokeRect || ctx.strokeRect;
+
+                    ctx.save();
+                    // Soft green background inside the checkbox square (preserves checkmark contrast)
+                    ctx.globalCompositeOperation = 'source-over';
+                    ctx.fillStyle = 'rgba(34, 197, 94, 0.35)';
+                    origFillRect.call(ctx, x + 0.5, y + 0.5, w - 1, h - 1);
+                    // Crisp emerald green border around the checkbox square
+                    ctx.strokeStyle = '#16a34a';
+                    ctx.lineWidth = Math.max(ctx.lineWidth || 1, 1.75);
+                    origStrokeRect.call(ctx, x, y, w, h);
+                    ctx.restore();
+                }} catch (err) {{}}
+            }}
+
+            if (!win.__hockeyCanvasPatched && win.CanvasRenderingContext2D) {{
+                win.__hockeyCanvasPatched = true;
+                const proto = win.CanvasRenderingContext2D.prototype;
+                win.__hockeyOrigFillRect = proto.fillRect;
+                win.__hockeyOrigStrokeRect = proto.strokeRect;
+                const origFillText = proto.fillText;
+                const origRoundRect = proto.roundRect;
+
+                proto.fillText = function(text, x, y, maxWidth) {{
                     try {{
                         const canvas = this.canvas;
-                        if (!canvas || !canvas.closest || !canvas.closest('.st-key-attendance_editor')) return;
-
-                        const dpr = win.devicePixelRatio || 1;
-                        const tr = this.getTransform ? this.getTransform() : {{ a: dpr, d: dpr, e: 0, f: 0 }};
-                        const scaleX = tr.a || dpr;
-                        const scaleY = tr.d || dpr;
-                        const cssX = (tr.e + x * scaleX) / dpr;
-                        const cssY = (tr.f + y * scaleY) / dpr;
-                        const cssW = (w * scaleX) / dpr;
-                        const cssH = (h * scaleY) / dpr;
-
-                        // Match full data-cell background fills (height ~35px, width 40..170px, below 37px header)
-                        if (cssH < 28 || cssH > 44 || cssW < 38 || cssW > 175 || cssY < 32) return;
-
-                        const eligMap = win.__hockeyDayElig || {{}};
-                        const wrap = canvas.closest('.st-key-attendance_editor');
-                        const cRect = canvas.getBoundingClientRect();
-                        const cellCenterX = cRect.left + cssX + cssW * 0.5;
-                        const cellCenterY = cRect.top + cssY + cssH * 0.5;
-
-                        // Find column header ("Monday" or "Wednesday") covering cellCenterX
-                        const ths = wrap.querySelectorAll('th, [role="columnheader"]');
-                        let targetDay = null;
-                        for (let i = 0; i < ths.length; i++) {{
-                            const r = ths[i].getBoundingClientRect();
-                            if (r.width > 0 && cellCenterX >= r.left && cellCenterX <= r.right) {{
-                                const txt = (ths[i].innerText || ths[i].textContent || '').trim().toLowerCase();
-                                if (txt === 'monday') targetDay = 'mon';
-                                else if (txt === 'wednesday') targetDay = 'wed';
-                                break;
-                            }}
-                        }}
-                        if (!targetDay) return;
-
-                        // Find data row covering cellCenterY and read Player Name from its first cell
-                        const trs = wrap.querySelectorAll('tbody tr, [role="row"]');
-                        let matchedName = null;
-                        for (let j = 0; j < trs.length; j++) {{
-                            const rr = trs[j].getBoundingClientRect();
-                            if (rr.height > 0 && rr.top >= (cRect.top + 30) && cellCenterY >= rr.top && cellCenterY <= rr.bottom) {{
-                                const firstCell = trs[j].querySelector('td, th, [role="gridcell"]');
-                                if (firstCell) {{
-                                    matchedName = (firstCell.innerText || firstCell.textContent || '').trim();
+                        if (canvas && canvas.closest && canvas.closest('.st-key-attendance_editor')) {{
+                            const str = String(text || '').trim();
+                            if (str) {{
+                                const pt = getCssBox(this, x, y, 0, 0);
+                                const st = win.__hockeyGridState;
+                                const low = str.toLowerCase();
+                                if (pt.y > 4 && pt.y < 38) {{
+                                    if (low === 'monday') st.monX = pt.x + 22;
+                                    else if (low === 'wednesday') st.wedX = pt.x + 32;
+                                }} else if (pt.y >= 34) {{
+                                    const eligMap = win.__hockeyDayElig || {{}};
+                                    const info = eligMap[str];
+                                    if (info) {{
+                                        // Update or insert row Y tracker (dedup within 14px)
+                                        let found = false;
+                                        for (let i = 0; i < st.rows.length; i++) {{
+                                            if (Math.abs(st.rows[i].y - pt.y) < 14) {{
+                                                st.rows[i].y = pt.y;
+                                                st.rows[i].mon = info.mon;
+                                                st.rows[i].wed = info.wed;
+                                                found = true;
+                                                break;
+                                            }}
+                                        }}
+                                        if (!found) {{
+                                            if (st.rows.length > 80) st.rows.shift();
+                                            st.rows.push({{ y: pt.y, mon: info.mon, wed: info.wed }});
+                                        }}
+                                    }}
                                 }}
-                                break;
                             }}
                         }}
-                        if (!matchedName || !eligMap[matchedName] || !eligMap[matchedName][targetDay]) return;
-
-                        const prevFill = this.fillStyle;
-                        this.fillStyle = 'rgba(34, 197, 94, 0.34)';
-                        origFillRect.call(this, x + 1, y + 1, w - 2, h - 2);
-                        this.fillStyle = prevFill;
                     }} catch (err) {{}}
+                    return origFillText.apply(this, arguments);
                 }};
+
+                proto.strokeRect = function(x, y, w, h) {{
+                    win.__hockeyOrigStrokeRect.call(this, x, y, w, h);
+                    tintGreenCheckbox(this, x, y, w, h);
+                }};
+
+                if (origRoundRect) {{
+                    proto.roundRect = function(x, y, w, h, radii) {{
+                        const res = origRoundRect.apply(this, arguments);
+                        this.__lastRoundRect = {{ x: x, y: y, w: w, h: h }};
+                        return res;
+                    }};
+                    const origStroke = proto.stroke;
+                    proto.stroke = function() {{
+                        origStroke.apply(this, arguments);
+                        if (this.__lastRoundRect) {{
+                            const r = this.__lastRoundRect;
+                            this.__lastRoundRect = null;
+                            tintGreenCheckbox(this, r.x, r.y, r.w, r.h);
+                        }}
+                    }};
+                }}
             }}
 
             function attachGuard() {{
@@ -1572,10 +1640,9 @@ if st.session_state.active_view == "summary":
                 if (!wrap) return;
                 const cvs = wrap.querySelector('canvas');
                 if (cvs) {{
-                    // Trigger a canvas repaint once accessibility grid is mounted
                     setTimeout(() => {{
                         cvs.dispatchEvent(new MouseEvent('mousemove', {{ bubbles: true, clientX: -1, clientY: -1 }}));
-                    }}, 120);
+                    }}, 80);
                 }}
                 if (wrap.dataset.sortLocked) return;
                 wrap.dataset.sortLocked = '1';
