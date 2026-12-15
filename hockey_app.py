@@ -1185,13 +1185,23 @@ def build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=0):
 
 # --- DISPLAY & EMAIL FORMATTERS ---
 def style_spare_rows(df, disp_cols):
-    if df.empty or "Reg / Spare" not in df.columns:
+    if df.empty:
         return df[disp_cols]
-    is_spare = df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper().str.startswith("S")
-    return df[disp_cols].style.apply(
-        lambda row: ["background-color: #EFEFEF; color: #333333"] * len(row) if is_spare.loc[row.name] else [""] * len(row),
-        axis=1,
+    has_reg = "Reg / Spare" in df.columns
+    is_spare = (
+        df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper().str.startswith("S")
+        if has_reg
+        else pd.Series(False, index=df.index)
     )
+
+    def _row_styles(row):
+        base = "background-color: #EFEFEF; color: #333333; " if is_spare.loc[row.name] else ""
+        return [
+            f"{base}text-align: right" if col == "Days" else base.rstrip("; ")
+            for col in disp_cols
+        ]
+
+    return df[disp_cols].style.apply(_row_styles, axis=1)
 
 
 SIGN_OFF_PHRASES = [
