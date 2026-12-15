@@ -1185,23 +1185,13 @@ def build_rosters(pool_d, pool_f, is_wed, allow_wed_pair=False, seed=0):
 
 # --- DISPLAY & EMAIL FORMATTERS ---
 def style_spare_rows(df, disp_cols):
-    if df.empty:
+    if df.empty or "Reg / Spare" not in df.columns:
         return df[disp_cols]
-    has_reg = "Reg / Spare" in df.columns
-    is_spare = (
-        df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper().str.startswith("S")
-        if has_reg
-        else pd.Series(False, index=df.index)
+    is_spare = df["Reg / Spare"].fillna("").astype(str).str.strip().str.upper().str.startswith("S")
+    return df[disp_cols].style.apply(
+        lambda row: ["background-color: #EFEFEF; color: #333333"] * len(row) if is_spare.loc[row.name] else [""] * len(row),
+        axis=1,
     )
-
-    def _row_styles(row):
-        base = "background-color: #EFEFEF; color: #333333; " if is_spare.loc[row.name] else ""
-        return [
-            f"{base}text-align: right" if col == "Days" else base.rstrip("; ")
-            for col in disp_cols
-        ]
-
-    return df[disp_cols].style.apply(_row_styles, axis=1)
 
 
 SIGN_OFF_PHRASES = [
@@ -1460,10 +1450,20 @@ if st.session_state.active_view == "summary":
     ) + "</div>"
     st.markdown(cards_html, unsafe_allow_html=True)
 
-    disp_cols = ["Full Name", "Reg / Spare", "Days"] + valid_sheets + ["Phone", "1st Choice", "2nd Choice", "Score", "Notes"]
-    default_visible_cols = [c for c in disp_cols if c not in ("Score", "Reg / Spare")]
+    editor_view_df = st.session_state.summary_df.copy()
+    editor_view_df["Player_Label"] = editor_view_df.apply(
+        lambda r: (
+            f"{str(r['Full Name']).strip()} ({str(r['Days']).strip().upper()})"
+            if str(r.get("Days", "")).strip() and str(r.get("Days", "")).strip().upper() != "NAN"
+            else str(r["Full Name"]).strip()
+        ),
+        axis=1,
+    )
+
+    disp_cols = ["Player_Label", "Reg / Spare", "Days"] + valid_sheets + ["Phone", "1st Choice", "2nd Choice", "Score", "Notes"]
+    default_visible_cols = [c for c in disp_cols if c not in ("Score", "Reg / Spare", "Days")]
     cfg = {
-        "Full Name": st.column_config.TextColumn("Player Name", disabled=True, pinned=True, width=148),
+        "Player_Label": st.column_config.TextColumn("Player Name", disabled=True, pinned=True, width=172),
         "Reg / Spare": st.column_config.TextColumn(
             "Reg / Spare",
             help="e.g. R, S, IR, S - IR (any IR entry sorts to the bottom alphabetically)",
@@ -1481,9 +1481,9 @@ if st.session_state.active_view == "summary":
     for day in valid_sheets:
         cfg[day] = st.column_config.CheckboxColumn(day, default=False, width="small")
 
-    h_sum = min((len(st.session_state.summary_df) + 1) * 35 + 3, 560)
+    h_sum = min((len(editor_view_df) + 1) * 35 + 3, 560)
     edited = st.data_editor(
-        style_spare_rows(st.session_state.summary_df, disp_cols),
+        style_spare_rows(editor_view_df, disp_cols),
         column_config=cfg,
         column_order=default_visible_cols,
         hide_index=True,
@@ -1535,7 +1535,7 @@ if st.session_state.active_view == "summary":
 
     has_table_changes = False
     for col in disp_cols:
-        if col not in edited.columns:
+        if col == "Player_Label" or col not in edited.columns:
             continue
         if _norm_series(st.session_state.summary_df[col], col) != _norm_series(edited[col], col):
             has_table_changes = True
