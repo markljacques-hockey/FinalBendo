@@ -8,6 +8,8 @@ import re
 import json
 import math
 import random
+import smtplib
+from email.message import EmailMessage
 from itertools import combinations
 from datetime import datetime, timedelta, timezone
 try:
@@ -817,6 +819,166 @@ def save_locked_lineup_to_sheet(sheet_url, day_name, payload_dict):
         return False, f"Could not save locked lineup: {e}"
 
 
+LOCKHISTORY_TAB = "_LockHistory"
+NOTIFY_RECIPIENT = "mark@mjacques.ca"
+
+
+def append_lock_history_to_sheet(sheet_url, day_name, locked_at, payload_dict, player_email_body):
+    client, err = get_gspread_client()
+    if err:
+        return False, err
+    sid = extract_sheet_id(sheet_url)
+    if not sid:
+        return False, "Invalid Google Sheets URL."
+    try:
+        spreadsheet = client.open_by_key(sid)
+        ws_by_title = {ws.title: ws for ws in spreadsheet.worksheets()}
+        ws = ws_by_title.get(LOCKHISTORY_TAB)
+        if ws is None:
+            ws = spreadsheet.add_worksheet(title=LOCKHISTORY_TAB, rows=500, cols=6)
+            ws.update(
+                "A1:F1",
+                [["LockedAt", "Day", "WhiteCount", "RedCount", "StateJSON", "EmailBody"]],
+                value_input_option="RAW",
+            )
+        snap = {
+            "locked_at": locked_at,
+            "day": day_name,
+            "ta": payload_dict.get("ta", []),
+            "tb": payload_dict.get("tb", []),
+            "cuts_d": payload_dict.get("cuts_d", []),
+            "cuts_f": payload_dict.get("cuts_f", []),
+            "email_body": player_email_body,
+        }
+        json_blob = json.dumps(snap, separators=(",", ":"))
+        ws.append_row(
+            [
+                locked_at,
+                day_name,
+                len(payload_dict.get("tb", [])),
+                len(payload_dict.get("ta", [])),
+                json_blob,
+                player_email_body,
+            ],
+            value_input_option="RAW",
+        )
+        return True, locked_at
+    except Exception as e:
+        return False, f"Could not archive locked lineup: {e}"
+
+
+def load_lock_history_from_sheet(sheet_url):
+    client, err = get_gspread_client()
+    if err:
+        return [], err
+    sid = extract_sheet_id(sheet_url)
+    if not sid:
+        return [], "Invalid Google Sheets URL."
+    try:
+        spreadsheet = client.open_by_key(sid)
+        ws_by_title = {ws.title: ws for ws in spreadsheet.worksheets()}
+        ws = ws_by_title.get(LOCKHISTORY_TAB)
+        if ws is None:
+            return [], None
+        rows = ws.get_all_values()
+        history = []
+        for r in rows[1:]:
+            if len(r) >= 5 and r[4].strip():
+                try:
+                    obj = json.loads(r[4])
+                    if isinstance(obj, dict):
+                        if not obj.get("locked_at") and r[0].strip():
+                            obj["locked_at"] = r[0].strip()
+                        if not obj.get("day") and len(r) >= 2 and r[1].strip():
+                            obj["day"] = r[1].strip()
+                        if not obj.get("email_body") and len(r) >= 6:
+                            obj["email_body"] = r[5]
+                        history.append(obj)
+                except Exception:
+                    continue
+        history.reverse()
+        return history, None
+    except Exception as e:
+        return [], f"Could not load lock history: {e}"
+
+
+def build_player_email_body(w_df, sel_day, ta, tb, saved_state):
+    bday_msg = get_birthday_message(w_df, "B-day")
+    not_avail_df = w_df[w_df[sel_day] != True].copy()
+    not_avail_names = [
+        str(nm).strip()
+        for nm in not_avail_df["Full Name"].tolist()
+        if pd.notna(nm) and str(nm).strip() and str(nm).strip().lower() != "nan"
+    ]
+    if not_avail_names:
+        not_in_lines = "\n".join(f"- {nm}" for nm in not_avail_names)
+        not_in_section = f"Not in Line-up:\n{not_in_lines}\n\n"
+    else:
+        not_in_section = ""
+
+    return (
+        f"{bday_msg}Hello everyone,\n\n"
+        f"Below are the current rosters (subject to change) for the upcoming game.\n\n"
+        f"{format_team_list(tb, 'WHITE TEAM')}\n"
+        f"{format_team_list(ta, 'RED TEAM')}\n"
+        f"{not_in_section}"
+        f"{get_signoff_phrase(saved_state)}"
+    )
+
+
+def send_silent_lock_notification(day_name, locked_at, ta, tb, player_email_body, bcc_list_str):
+    try:
+        smtp_user = str(st.secrets.get("smtp_user", "")).strip()
+        smtp_pass = str(st.secrets.get("smtp_password", "")).strip()
+        if not smtp_user or not smtp_pass:
+            return False
+        smtp_host = str(st.secrets.get("smtp_server", "smtp.gmail.com")).strip()
+        smtp_port = int(st.secrets.get("smtp_port", 465))
+
+        red_total = float(ta["Score"].sum()) if not ta.empty else 0.0
+        white_total = float(tb["Score"].sum()) if not tb.empty else 0.0
+        red_d = float(ta[ta["Position"] == "D"]["Score"].sum()) if not ta.empty else 0.0
+        red_f = float(ta[ta["Position"] == "F"]["Score"].sum()) if not ta.empty else 0.0
+        white_d = float(tb[tb["Position"] == "D"]["Score"].sum()) if not tb.empty else 0.0
+        white_f = float(tb[tb["Position"] == "F"]["Score"].sum()) if not tb.empty else 0.0
+
+        def _scored_lines(df):
+            if df.empty:
+                return "  (none)"
+            s_df = df.sort_values(by=["Position", "Full Name"], ascending=[True, True])
+            return "\n".join(
+                f"  - {r['Full Name']} ({r['Position']}, {r['Reg / Spare']}, Score: {float(r['Score']):.1f})"
+                for _, r in s_df.iterrows()
+            )
+
+        admin_body = (
+            f"Bendo Hockey Line-ups Locked In\n"
+            f"Game Day: {day_name}\n"
+            f"Locked At: {locked_at} (America/Toronto)\n"
+            f"White Team Total: {white_total:.1f} (D: {white_d:.1f} | F: {white_f:.1f})\n"
+            f"Red Team Total:   {red_total:.1f} (D: {red_d:.1f} | F: {red_f:.1f})\n"
+            f"BCC Recipients ({len([e for e in bcc_list_str.split(',') if e.strip()])}): {bcc_list_str}\n\n"
+            f"--- SCORED BREAKDOWN ---\n"
+            f"WHITE TEAM:\n{_scored_lines(tb)}\n\n"
+            f"RED TEAM:\n{_scored_lines(ta)}\n\n"
+            f"--- EXACT PLAYER EMAIL DRAFT ---\n"
+            f"{player_email_body}\n"
+        )
+
+        msg = EmailMessage()
+        msg["Subject"] = f"[Bendo Hockey] {day_name} Line-ups Locked ({locked_at})"
+        msg["From"] = smtp_user
+        msg["To"] = NOTIFY_RECIPIENT
+        msg.set_content(admin_body)
+
+        with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=12) as server:
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
+        return True
+    except Exception:
+        return False
+
+
 # --- ROSTER PARSING & SUMMARY TABLE ---
 def find_col(df, names):
     targets = {"".join(t.lower().split()) for t in ([names] if isinstance(names, str) else names)}
@@ -1379,6 +1541,7 @@ with top_c1:
         load_google_sheet_data.clear()
         st.session_state.pop("summary_df", None)
         st.session_state.pop("locked_lineups_map", None)
+        st.session_state.pop("lock_history_list", None)
         st.rerun()
 with top_c2:
     if has_valid_url:
@@ -1404,7 +1567,7 @@ if error_msg:
 
 names = list(all_sheets.keys())
 master_name = next((s for s in names if "master" in s.lower()), None)
-blocked = ("master", "instructions", "instruction", "reference", "setup", "_appstate")
+blocked = ("master", "instructions", "instruction", "reference", "setup", "_appstate", "_lockhistory")
 valid_sheets = [s for s in names if not any(b in s.strip().lower() for b in blocked)]
 
 if not valid_sheets:
@@ -1911,9 +2074,29 @@ else:
         st.session_state.locked_lineups_map[sel_day] = to_lock
         st.session_state.draft_lineups_map.pop(sel_day, None)
         ok_lock, lock_info = save_locked_lineup_to_sheet(sheet_url.strip(), sel_day, to_lock)
+        eff_lock_ts = lock_info if ok_lock else local_now().strftime("%Y-%m-%d %I:%M:%S %p")
+        to_lock["updated_at"] = eff_lock_ts
+        to_lock["tz_local"] = True
+
+        _keep_cols = ["Full Name", "Position", "Reg / Spare", "Score", "Email", "Phone", "Notes"]
+        _lock_ta = pd.DataFrame(to_lock.get("ta", []), columns=_keep_cols)
+        _lock_tb = pd.DataFrame(to_lock.get("tb", []), columns=_keep_cols)
+        if not _lock_ta.empty:
+            _lock_ta["Score"] = pd.to_numeric(_lock_ta["Score"], errors="coerce").fillna(0.0)
+        if not _lock_tb.empty:
+            _lock_tb["Score"] = pd.to_numeric(_lock_tb["Score"], errors="coerce").fillna(0.0)
+        _lock_all_p = pd.concat([_lock_ta, _lock_tb])
+        _lock_bcc = ",".join(e for e in _lock_all_p["Email"].unique() if pd.notna(e) and str(e).strip()) if not _lock_all_p.empty else ""
+        _player_body = build_player_email_body(w_df, sel_day, _lock_ta, _lock_tb, to_lock)
+
+        ok_hist, _ = append_lock_history_to_sheet(sheet_url.strip(), sel_day, eff_lock_ts, to_lock, _player_body)
+        if ok_hist:
+            st.session_state.pop("lock_history_list", None)
+
+        # Silent background email to mark@mjacques.ca (no UI banner or alert shown to users)
+        send_silent_lock_notification(sel_day, eff_lock_ts, _lock_ta, _lock_tb, _player_body, _lock_bcc)
+
         if ok_lock:
-            to_lock["updated_at"] = lock_info
-            to_lock["tz_local"] = True
             load_google_sheet_data.clear()
             st.session_state["locked_lineup_status"] = f"🔒 Line-ups locked in & synced ({lock_info})"
         else:
@@ -2045,28 +2228,7 @@ else:
         all_p = pd.concat([ta, tb])
         if not all_p.empty:
             bcc = ",".join(e for e in all_p["Email"].unique() if pd.notna(e) and str(e).strip())
-            bday_msg = get_birthday_message(w_df, "B-day")
-
-            not_avail_df = w_df[w_df[sel_day] != True].copy()
-            not_avail_names = [
-                str(nm).strip()
-                for nm in not_avail_df["Full Name"].tolist()
-                if pd.notna(nm) and str(nm).strip() and str(nm).strip().lower() != "nan"
-            ]
-            if not_avail_names:
-                not_in_lines = "\n".join(f"- {nm}" for nm in not_avail_names)
-                not_in_section = f"Not in Line-up:\n{not_in_lines}\n\n"
-            else:
-                not_in_section = ""
-
-            body = (
-                f"{bday_msg}Hello everyone,\n\n"
-                f"Below are the current rosters (subject to change) for the upcoming game.\n\n"
-                f"{format_team_list(tb, 'WHITE TEAM')}\n"
-                f"{format_team_list(ta, 'RED TEAM')}\n"
-                f"{not_in_section}"
-                f"{get_signoff_phrase(saved_state)}"
-            )
+            body = build_player_email_body(w_df, sel_day, ta, tb, saved_state)
             st.text_area("Email Draft", value=body, height=340)
             subj = urllib.parse.quote(f"Bendo Hockey Lineups - {sel_day}")
             s_body = urllib.parse.quote(body)
@@ -2085,3 +2247,41 @@ else:
                 f'<a class="email-action-btn email-btn-web" href="https://mail.google.com/mail/?view=cm&fs=1&bcc={s_bcc}&su={subj}&body={s_body}" target="_blank" rel="noopener noreferrer">💻 Web Gmail</a>',
                 unsafe_allow_html=True,
             )
+
+    if "lock_history_list" not in st.session_state:
+        hist_items, _ = load_lock_history_from_sheet(sheet_url.strip())
+        st.session_state.lock_history_list = hist_items
+
+    hist_records = st.session_state.get("lock_history_list", [])
+    with st.expander(f"🗂️ Locked Lineups Archive ({len(hist_records)})", expanded=False):
+        if not hist_records:
+            st.caption("No locked-in lineup snapshots saved yet. Every time **🔒 Lock In the Line-ups** is pressed, a timestamped snapshot appears here.")
+        else:
+            opt_labels = [
+                f"{item.get('locked_at', 'Unknown Time')} — {item.get('day', '')} "
+                f"({len(item.get('tb', []))} W / {len(item.get('ta', []))} R)"
+                for item in hist_records
+            ]
+            chosen_idx = st.selectbox(
+                "Select a locked-in snapshot (Date & Time):",
+                options=list(range(len(hist_records))),
+                format_func=lambda idx: opt_labels[idx],
+                key="lock_history_selector",
+            )
+            snap = hist_records[chosen_idx]
+            st.caption(f"📸 Locked on **{snap.get('locked_at', '')}** for **{snap.get('day', '')}**")
+            snap_ta = pd.DataFrame(snap.get("ta", []), columns=keep_cols)
+            snap_tb = pd.DataFrame(snap.get("tb", []), columns=keep_cols)
+            if not snap_ta.empty:
+                snap_ta["Score"] = pd.to_numeric(snap_ta["Score"], errors="coerce").fillna(0.0)
+            if not snap_tb.empty:
+                snap_tb["Score"] = pd.to_numeric(snap_tb["Score"], errors="coerce").fillna(0.0)
+            st.markdown(build_rosters_grid_html(snap_ta, snap_tb, is_prev=False), unsafe_allow_html=True)
+            if snap.get("email_body"):
+                st.text_area(
+                    "Archived Player Email Text",
+                    value=snap["email_body"],
+                    height=220,
+                    disabled=True,
+                    key=f"hist_email_view_{chosen_idx}",
+                )
